@@ -8,7 +8,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Download source
+        run: |
+          curl -sSL -H "Authorization: Bearer ${{ github.token }}" -o src.zip "https://api.github.com/repos/${{ github.repository }}/zipball/main"
+          unzip -q src.zip
+          cp -r */. .
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
