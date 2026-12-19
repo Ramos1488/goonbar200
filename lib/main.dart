@@ -4,11 +4,12 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_discord_rpc/flutter_discord_rpc.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'discord.dart';
 
 // Discord Developer Portal -> New Application "GoonBar200" -> Application ID
 const discordAppId = 'YOUR_DISCORD_APP_ID';
@@ -62,10 +63,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) {
     JustAudioMediaKit.ensureInitialized();
-    try {
-      await FlutterDiscordRPC.initialize(discordAppId);
-      FlutterDiscordRPC.instance.connect();
-    } catch (_) {}
+    await Discord.init(discordAppId);
   }
   runApp(const GoonBarApp());
 }
@@ -162,23 +160,12 @@ class _HomeState extends State<Home> {
   // Discord Rich Presence (Windows). Start/end timestamps = time bar in Discord.
   void _rpc() {
     if (!Platform.isWindows) return;
-    try {
-      final r = FlutterDiscordRPC.instance;
-      if (idx < 0 || idx >= queue.length || !playing || dur == Duration.zero) {
-        r.clearActivity();
-        return;
-      }
-      final start = DateTime.now().millisecondsSinceEpoch - pos.inMilliseconds;
-      r.setActivity(
-        activity: RPCActivity(
-          details: title(queue[idx]),
-          state: 'Listening on GoonBar200',
-          assets: const RPCAssets(largeImage: 'logo', largeText: 'GoonBar200'),
-          timestamps:
-              RPCTimestamps(start: start, end: start + dur.inMilliseconds),
-        ),
-      );
-    } catch (_) {}
+    if (idx < 0 || idx >= queue.length || !playing || dur == Duration.zero) {
+      Discord.clear();
+      return;
+    }
+    final start = DateTime.now().millisecondsSinceEpoch - pos.inMilliseconds;
+    Discord.set(title(queue[idx]), start, start + dur.inMilliseconds);
   }
 
   void _toast(String text) {
