@@ -1,8 +1,10 @@
 name: Build APK
 
 on:
-  push:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -13,6 +15,10 @@ jobs:
           curl -sSL -H "Authorization: Bearer ${{ github.token }}" -o src.zip "https://api.github.com/repos/${{ github.repository }}/zipball/main"
           unzip -q src.zip
           cp -r */. .
+      - name: Strip desktop-only Discord plugin for Android
+        run: |
+          sed -i '/flutter_discord_rpc/d' pubspec.yaml
+          printf 'class Discord {\n  static Future<void> init(String appId) async {}\n  static void clear() {}\n  static void set(String t, int s, int e) {}\n}\n' > lib/discord.dart
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -20,7 +26,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create . --platforms=android,windows --project-name goonbar200
+      - run: flutter create . --platforms=android --project-name goonbar200
       - run: flutter pub get
       - name: Build APK
         shell: bash
@@ -30,7 +36,7 @@ jobs:
             echo "::error::$msg"
             exit 1
           }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GoonBar200-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" build/app/outputs/flutter-apk/app-release.apk --repo "${{ github.repository }}" --target main --title "GoonBar200 build ${{ github.run_number }}" --notes "GoonBar200 APK"
