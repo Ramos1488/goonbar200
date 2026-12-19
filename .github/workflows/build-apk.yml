@@ -23,6 +23,7 @@ jobs:
       - run: flutter create . --platforms=android,windows --project-name goonbar200
       - run: flutter pub get
       - name: Build APK
+        shell: bash
         run: |
           flutter build apk --release 2>&1 | tee build.log || {
             msg=$(grep -iE "error|what went wrong|failed|could not|not found|exception" -A2 build.log | grep -v "^--$" | head -12 | tr '\n' '|' | cut -c1-1500)
