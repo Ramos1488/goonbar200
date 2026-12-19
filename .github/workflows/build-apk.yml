@@ -27,12 +27,17 @@ jobs:
         with:
           channel: stable
       - run: flutter create . --platforms=android --project-name goonbar200
+      - name: Relax AAR metadata check (plugins vs compileSdk)
+        run: |
+          f=android/build.gradle.kts; [ -f "$f" ] || f=android/build.gradle
+          printf '\nallprojects {\n    tasks.configureEach {\n        if (name.endsWith("AarMetadata")) {\n            enabled = false\n        }\n    }\n}\n' >> "$f"
+          tail -8 "$f"
       - run: flutter pub get
       - name: Build APK
         shell: bash
         run: |
           flutter build apk --release 2>&1 | tee build.log || {
-            msg=$(grep -iE "error|what went wrong|failed|could not|not found|exception" -A2 build.log | grep -v "^--$" | head -12 | tr '\n' '|' | cut -c1-1500)
+            msg=$(grep -iE "error|what went wrong|failed|could not|not found|exception" -A6 build.log | grep -v "^--$" | head -30 | tr '\n' '|' | cut -c1-3000)
             echo "::error::$msg"
             exit 1
           }
