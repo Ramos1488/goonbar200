@@ -1,0 +1,21 @@
+name: goonbar200
+description: GoonBar200 - music player with memes
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  just_audio: ^0.9.40
+  just_audio_media_kit: ^2.0.5
+  media_kit_libs_windows_audio: ^1.0.9
+  file_picker: ^8.1.2
+  shared_preferences: ^2.3.2
+  flutter_discord_rpc: ^1.0.0
+  path: ^1.9.0
+
+flutter:
+  uses-material-design: true
