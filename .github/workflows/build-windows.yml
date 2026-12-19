@@ -1,0 +1,41 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Download source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Headers @{Authorization="Bearer ${{ github.token }}"} -Uri "https://api.github.com/repos/${{ github.repository }}/zipball/main" -OutFile src.zip
+          Expand-Archive src.zip -DestinationPath src
+          $d = (Get-ChildItem src)[0].FullName
+          Copy-Item "$d\*" . -Recurse -Force
+          Copy-Item "$d\.github" . -Recurse -Force -ErrorAction SilentlyContinue
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create . --platforms=windows --project-name goonbar200
+      - run: flutter pub get
+      - name: Build Windows
+        shell: pwsh
+        run: |
+          flutter build windows --release 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            $msg = (Get-Content build.log | Select-String -Pattern "error|Error|failed|not found|requires" -Context 0,3 | Select-Object -First 25 | Out-String) -replace "`r?`n","|"
+            Write-Output "::error::$msg"
+            exit 1
+          }
+      - name: Zip and release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath GoonBar200-windows.zip
+          gh release create "win-${{ github.run_number }}" GoonBar200-windows.zip --repo "${{ github.repository }}" --target main --title "GoonBar200 Windows build ${{ github.run_number }}" --notes "GoonBar200 for Windows: unzip and run goonbar200.exe"
