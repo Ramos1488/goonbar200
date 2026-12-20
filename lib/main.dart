@@ -9,12 +9,14 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cast.dart';
+import 'common.dart';
 import 'discord.dart';
+import 'now_playing.dart';
 
 // Discord Developer Portal -> New Application "GoonBar200" -> Application ID
 const discordAppId = 'YOUR_DISCORD_APP_ID';
 
-const accent = Color(0xFFB4FF3C);
 
 const memes = [
   'sigma grindset activated 🗿',
@@ -51,14 +53,6 @@ const emptyLib = [
 
 final rnd = Random();
 String pick(List<String> l) => l[rnd.nextInt(l.length)];
-String title(String path) => p.basenameWithoutExtension(path);
-
-String fmt(Duration d) {
-  final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-  final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-  return d.inHours > 0 ? '${d.inHours}:$m:$s' : '${d.inMinutes}:$s';
-}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) {
@@ -109,6 +103,7 @@ class _HomeState extends State<Home> {
   Duration pos = Duration.zero, dur = Duration.zero;
   String meme = memes[0];
   final tagline = pick(taglines);
+  bool rx = false;
 
   @override
   void initState() {
@@ -145,16 +140,21 @@ class _HomeState extends State<Home> {
     final lib = List<String>.from(jsonDecode(sp.getString('lib') ?? '[]'));
     final pl = (jsonDecode(sp.getString('pl') ?? '{}') as Map)
         .map((k, v) => MapEntry(k as String, List<String>.from(v)));
+    meta = (jsonDecode(sp.getString('meta') ?? '{}') as Map)
+        .map((k, v) => MapEntry(k as String, Map<String, String>.from(v)));
+    rx = sp.getBool('rx') ?? false;
     setState(() {
       library = lib.where((f) => File(f).existsSync()).toList();
       playlists = pl;
     });
+    if (rx) _startRx();
   }
 
   Future<void> _save() async {
     final sp = await SharedPreferences.getInstance();
     await sp.setString('lib', jsonEncode(library));
     await sp.setString('pl', jsonEncode(playlists));
+    await sp.setString('meta', jsonEncode({for (final e in meta.entries) if (!e.key.startsWith('http')) e.key: e.value}));
   }
 
   // Discord Rich Presence (Windows). Start/end timestamps = time bar in Discord.
@@ -165,7 +165,93 @@ class _HomeState extends State<Home> {
       return;
     }
     final start = DateTime.now().millisecondsSinceEpoch - pos.inMilliseconds;
-    Discord.set(title(queue[idx]), start, start + dur.inMilliseconds);
+    Discord.set(artistOf(queue[idx]).isEmpty ? title(queue[idx]) : '${title(queue[idx])} — ${artistOf(queue[idx])}', start, start + dur.inMilliseconds);
+  }
+
+  void _openNow() => Navigator.of(context).push(PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 450),
+        pageBuilder: (_, __, ___) => NowPlaying(player: player, queue: () => queue, onCast: () => _castTo(queue[idx])),
+        transitionsBuilder: (_, a, __, child) => SlideTransition(
+          position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+          child: child,
+        ),
+      ));
+
+  Future<void> _toggleRx() async {
+    rx = !rx;
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool('rx', rx);
+    if (rx) {
+      await _startRx();
+      _toast('TV mode ON. Waiting for a phone 📺');
+    } else {
+      await Cast.stopReceiver();
+      _toast('TV mode off');
+    }
+    setState(() {});
+  }
+
+  Future<void> _startRx() async {
+    try {
+      await Cast.startReceiver(Platform.localHostname, (url, t, a) {
+        meta[url] = {'title': t, 'artist': a};
+        _play([url], 0);
+      });
+    } catch (_) {
+      _toast('Could not start TV mode');
+    }
+  }
+
+  Future<void> _editInfo(String path) async {
+    final m = Map<String, String>.from(meta[path] ?? {});
+    final c = TextEditingController(text: m['artist'] ?? '');
+    await showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (_, set) => AlertDialog(
+          title: Text(title(path), maxLines: 1, overflow: TextOverflow.ellipsis),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: c, decoration: const InputDecoration(hintText: 'Artist')),
+            const SizedBox(height: 12),
+            coverBox(path, 90, false, cover: m['cover']),
+            TextButton(
+              onPressed: () async {
+                final r = await FilePicker.platform.pickFiles(type: FileType.image);
+                final f = r?.files.single.path;
+                if (f != null) set(() => m['cover'] = f);
+              },
+              child: const Text('Pick cover'),
+            ),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+        ),
+      ),
+    );
+    m['artist'] = c.text.trim();
+    setState(() => meta[path] = m);
+    await _save();
+  }
+
+  Future<void> _castTo(String path) async {
+    _toast('Looking for TVs on your Wi-Fi…');
+    final devs = await Cast.discover();
+    if (!mounted) return;
+    if (devs.isEmpty) {
+      _toast('No TVs found. Turn on TV mode on the TV (cast icon) 🗿');
+      return;
+    }
+    final ip = devs.length == 1
+        ? devs.keys.first
+        : await showDialog<String>(
+            context: context,
+            builder: (_) => SimpleDialog(title: const Text('Cast to'), children: [
+              for (final e in devs.entries) SimpleDialogOption(onPressed: () => Navigator.pop(context, e.key), child: Text(e.value)),
+            ]),
+          );
+    if (ip == null) return;
+    await Cast.send(ip, path, title(path), artistOf(path));
+    player.pause();
+    _toast('Sent to ${devs[ip]} 📺 ${pick(memes)}');
   }
 
   void _toast(String text) {
@@ -191,7 +277,7 @@ class _HomeState extends State<Home> {
   Future<void> _play(List<String> list, int i) async {
     queue = List.of(list);
     await player.setAudioSource(
-      ConcatenatingAudioSource(children: [for (final f in queue) AudioSource.file(f)]),
+      ConcatenatingAudioSource(children: [for (final f in queue) f.startsWith('http') ? AudioSource.uri(Uri.parse(f)) : AudioSource.file(f)]),
       initialIndex: i,
     );
     player.play();
@@ -245,7 +331,7 @@ class _HomeState extends State<Home> {
       body: SafeArea(
         child: Column(children: [
           _header(),
-          Expanded(child: tab == 0 ? _libraryView() : _playlistsView()),
+          Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 0 ? _libraryView() : _playlistsView()))),
           _playerBar(),
         ]),
       ),
@@ -259,6 +345,7 @@ class _HomeState extends State<Home> {
             const Text('GoonBar', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
             const Text('200', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: accent)),
             const Spacer(),
+            IconButton(onPressed: _toggleRx, tooltip: 'TV mode', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
             IconButton(
               onPressed: tab == 0 ? _addMusic : _newPlaylist,
               icon: Icon(tab == 0 ? Icons.add_rounded : Icons.playlist_add_rounded),
@@ -298,16 +385,27 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget _trackTile(String path, VoidCallback onTap, {VoidCallback? onRemove}) {
+  Widget _trackTile(String path, VoidCallback onTap, {VoidCallback? onRemove}) =>
+      TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 350),
+        builder: (_, v, c) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: c)),
+        child: _tile(path, onTap, onRemove: onRemove),
+      );
+
+  Widget _tile(String path, VoidCallback onTap, {VoidCallback? onRemove}) {
     final current = idx >= 0 && idx < queue.length && queue[idx] == path;
     return ListTile(
-      leading: Icon(current ? Icons.graphic_eq_rounded : Icons.music_note_rounded, color: current ? accent : Colors.white38),
+      leading: coverBox(path, 44, current),
       title: Text(title(path), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: current ? accent : null)),
+      subtitle: artistOf(path).isEmpty ? null : Text(artistOf(path), maxLines: 1, style: const TextStyle(color: Colors.white38)),
       onTap: onTap,
       trailing: PopupMenuButton<String>(
-        onSelected: (v) => v == 'pl' ? _addToPlaylist(path) : onRemove?.call(),
+        onSelected: (v) => v == 'pl' ? _addToPlaylist(path) : v == 'info' ? _editInfo(path) : v == 'cast' ? _castTo(path) : onRemove?.call(),
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'pl', child: Text('Add to playlist')),
+          const PopupMenuItem(value: 'info', child: Text('Artist & cover')),
+          const PopupMenuItem(value: 'cast', child: Text('Cast to TV')),
           if (onRemove != null) const PopupMenuItem(value: 'rm', child: Text('Remove')),
         ],
       ),
@@ -357,8 +455,10 @@ class _HomeState extends State<Home> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(has ? title(queue[idx]) : 'Nothing playing',
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+        TextButton(
+            onPressed: has ? _openNow : null,
+            child: Text(has ? title(queue[idx]) : 'Nothing playing',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
         Text(has ? meme : 'Silence is not sigma', style: const TextStyle(color: Colors.white38, fontSize: 12)),
         Row(children: [
           Text(fmt(pos), style: const TextStyle(fontSize: 12, color: Colors.white54)),
