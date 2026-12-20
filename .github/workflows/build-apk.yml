@@ -39,6 +39,16 @@ jobs:
           f=android/build.gradle.kts
           cat fix.kts "$f" > tmp.kts && mv tmp.kts "$f"
           head -12 "$f"
+      - name: Android TV + network permissions
+        run: |
+          python3 - <<'PY'
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-feature android:name="android.software.leanback" android:required="false"/>\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>\n    <application android:usesCleartextTraffic="true"',1)
+          s=s.replace('<category android:name="android.intent.category.LAUNCHER"/>','<category android:name="android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>',1)
+          open(p,'w').write(s)
+          PY
+          grep -n "LEANBACK\|INTERNET\|Cleartext" android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - name: Build APK
         shell: bash
