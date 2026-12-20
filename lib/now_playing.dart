@@ -1,0 +1,158 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
+
+import 'common.dart';
+
+class NowPlaying extends StatefulWidget {
+  final AudioPlayer player;
+  final List<String> Function() queue;
+  final VoidCallback onCast;
+  const NowPlaying({super.key, required this.player, required this.queue, required this.onCast});
+
+  @override
+  State<NowPlaying> createState() => _NowPlayingState();
+}
+
+class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
+  late final spin = AnimationController(vsync: this, duration: const Duration(seconds: 16));
+  late final eq = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+  StreamSubscription<bool>? sub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.player.playing) spin.repeat();
+    sub = widget.player.playingStream.listen((p) => p ? spin.repeat() : spin.stop());
+  }
+
+  @override
+  void dispose() {
+    sub?.cancel();
+    spin.dispose();
+    eq.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pl = widget.player;
+    return Scaffold(
+      body: StreamBuilder<int?>(
+        stream: pl.currentIndexStream,
+        builder: (_, snap) {
+          final q = widget.queue();
+          final i = snap.data ?? pl.currentIndex ?? -1;
+          final path = i >= 0 && i < q.length ? q[i] : null;
+          return Container(
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(0, -0.5),
+                radius: 1.2,
+                colors: [Color(0xFF1F2A0E), Color(0xFF0B0B0F)],
+              ),
+            ),
+            child: SafeArea(
+              child: Column(children: [
+                Row(children: [
+                  IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
+                  const Spacer(),
+                  IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
+                ]),
+                const Spacer(),
+                AnimatedBuilder(
+                  animation: eq,
+                  builder: (_, child) {
+                    final g = pl.playing ? 20 + 16 * sin(eq.value * 2 * pi).abs() : 8.0;
+                    return Container(
+                      decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [
+                        BoxShadow(color: accent.withValues(alpha: .35), blurRadius: g * 2, spreadRadius: g / 4),
+                      ]),
+                      child: child,
+                    );
+                  },
+                  child: RotationTransition(
+                    turns: spin,
+                    child: ClipOval(child: SizedBox(width: 240, height: 240, child: path == null ? const SizedBox() : coverBox(path, 240, false))),
+                  ),
+                ),
+                const SizedBox(height: 28),
+                SizedBox(
+                  height: 44,
+                  child: AnimatedBuilder(
+                    animation: eq,
+                    builder: (_, __) => Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      for (var b = 0; b < 22; b++)
+                        Container(
+                          width: 5,
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          height: pl.playing ? 6 + 34 * sin(eq.value * 2 * pi * (1 + b % 3) + b).abs() : 6,
+                          decoration: BoxDecoration(color: accent.withValues(alpha: .8), borderRadius: BorderRadius.circular(3)),
+                        ),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  transitionBuilder: (c, a) => FadeTransition(
+                    opacity: a,
+                    child: SlideTransition(position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(a), child: c),
+                  ),
+                  child: Column(key: ValueKey(path), children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(path == null ? '—' : title(path), maxLines: 2, textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                    ),
+                    Text(path == null || artistOf(path).isEmpty ? 'Unknown artist' : artistOf(path), style: const TextStyle(color: Colors.white54)),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                StreamBuilder<Duration>(
+                  stream: pl.positionStream,
+                  builder: (_, ps) {
+                    final pos = ps.data ?? Duration.zero, dur = pl.duration ?? Duration.zero;
+                    final max = dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(children: [
+                        Text(fmt(pos), style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                        Expanded(child: Slider(value: pos.inMilliseconds.clamp(0, max.toInt()).toDouble(), max: max, onChanged: (v) => pl.seek(Duration(milliseconds: v.toInt())))),
+                        Text(fmt(dur), style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                      ]),
+                    );
+                  },
+                ),
+                StreamBuilder<bool>(
+                  stream: pl.playingStream,
+                  builder: (_, s) {
+                    final on = s.data ?? false;
+                    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      IconButton(iconSize: 40, onPressed: pl.seekToPrevious, icon: const Icon(Icons.skip_previous_rounded)),
+                      const SizedBox(width: 12),
+                      IconButton.filled(
+                        iconSize: 44,
+                        style: IconButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black),
+                        onPressed: () => on ? pl.pause() : pl.play(),
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 250),
+                          transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                          child: Icon(on ? Icons.pause_rounded : Icons.play_arrow_rounded, key: ValueKey(on)),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      IconButton(iconSize: 40, onPressed: pl.seekToNext, icon: const Icon(Icons.skip_next_rounded)),
+                    ]);
+                  },
+                ),
+                const Spacer(),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
