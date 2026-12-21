@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -36,6 +38,113 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  Widget _card(String? path) {
+    final pl = widget.player;
+    final cv = path == null ? null : coverOf(path);
+    final hasCv = cv != null && File(cv).existsSync();
+    return Stack(fit: StackFit.expand, children: [
+      if (hasCv)
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+          child: Image.file(File(cv), fit: BoxFit.cover, color: Colors.black54, colorBlendMode: BlendMode.darken),
+        )
+      else
+        AnimatedBuilder(
+          animation: eq,
+          builder: (_, __) => DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(-1 + eq.value, -1),
+                end: Alignment(1, 1 - eq.value),
+                colors: [accent.withValues(alpha: .45), bg, accent.withValues(alpha: .2)],
+              ),
+            ),
+          ),
+        ),
+      SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
+              const Spacer(),
+              IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
+            ]),
+            const Spacer(),
+            Center(
+              child: StreamBuilder<bool>(
+                stream: pl.playingStream,
+                builder: (_, s) => AnimatedScale(
+                  scale: (s.data ?? false) ? 1 : .86,
+                  duration: const Duration(milliseconds: 450),
+                  curve: Curves.easeOutBack,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(32),
+                      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 40, offset: Offset(0, 20))],
+                    ),
+                    child: path == null ? const SizedBox(width: 300, height: 300) : coverBox(path, 300, false, radius: 32),
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 400),
+              child: Column(key: ValueKey(path), crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(path == null ? '—' : title(path), maxLines: 2, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                Text(path == null || artistOf(path).isEmpty ? 'Unknown artist' : artistOf(path), style: TextStyle(color: accent, fontSize: 16)),
+              ]),
+            ),
+            StreamBuilder<Duration>(
+              stream: pl.positionStream,
+              builder: (_, ps) {
+                final pos = ps.data ?? Duration.zero, dur = pl.duration ?? Duration.zero;
+                final max = dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
+                return Column(children: [
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(trackHeight: 8, thumbShape: SliderComponentShape.noThumb, overlayShape: SliderComponentShape.noOverlay),
+                    child: Slider(value: pos.inMilliseconds.clamp(0, max.toInt()).toDouble(), max: max, onChanged: (v) => pl.seek(Duration(milliseconds: v.toInt()))),
+                  ),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Text(fmt(pos), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                    Text(fmt(dur), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                  ]),
+                ]);
+              },
+            ),
+            StreamBuilder<bool>(
+              stream: pl.playingStream,
+              builder: (_, s) {
+                final on = s.data ?? false;
+                return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  IconButton(iconSize: 40, onPressed: pl.seekToPrevious, icon: const Icon(Icons.skip_previous_rounded)),
+                  IconButton.filled(
+                    iconSize: 44,
+                    style: IconButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.black,
+                      fixedSize: const Size(76, 76),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(on ? 38 : 24)),
+                    ),
+                    onPressed: () => on ? pl.pause() : pl.play(),
+                    icon: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                      child: Icon(on ? Icons.pause_rounded : Icons.play_arrow_rounded, key: ValueKey(on)),
+                    ),
+                  ),
+                  IconButton(iconSize: 40, onPressed: pl.seekToNext, icon: const Icon(Icons.skip_next_rounded)),
+                ]);
+              },
+            ),
+            const SizedBox(height: 16),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pl = widget.player;
@@ -46,12 +155,13 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
           final q = widget.queue();
           final i = snap.data ?? pl.currentIndex ?? -1;
           final path = i >= 0 && i < q.length ? q[i] : null;
+          if (playerN.value == 1) return _card(path);
           return Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: RadialGradient(
-                center: Alignment(0, -0.5),
+                center: const Alignment(0, -0.5),
                 radius: 1.2,
-                colors: [Color(0xFF1F2A0E), Color(0xFF0B0B0F)],
+                colors: [Color.alphaBlend(accent.withValues(alpha: .18), bg), bg],
               ),
             ),
             child: SafeArea(
