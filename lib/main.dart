@@ -55,6 +55,7 @@ final rnd = Random();
 String pick(List<String> l) => l[rnd.nextInt(l.length)];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadLook();
   if (Platform.isWindows) {
     JustAudioMediaKit.ensureInitialized();
     await Discord.init(discordAppId);
@@ -66,24 +67,26 @@ class GoonBarApp extends StatelessWidget {
   const GoonBarApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([accentN, bgN]),
+        builder: (_, __) => MaterialApp(
         title: 'GoonBar200',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
           brightness: Brightness.dark,
-          scaffoldBackgroundColor: const Color(0xFF0B0B0F),
+          scaffoldBackgroundColor: bg,
           colorScheme: ColorScheme.fromSeed(
             seedColor: accent,
             brightness: Brightness.dark,
-          ).copyWith(primary: accent, surface: const Color(0xFF0B0B0F)),
+          ).copyWith(primary: accent, surface: bg),
           sliderTheme: const SliderThemeData(
             trackHeight: 3,
             thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
           ),
         ),
-        home: const Home(),
-      );
+        home: Home(),
+      ));
 }
 
 class Home extends StatefulWidget {
@@ -254,6 +257,70 @@ class _HomeState extends State<Home> {
     _toast('Sent to ${devs[ip]} 📺 ${pick(memes)}');
   }
 
+  void _look() => showModalBottomSheet(
+        context: context,
+        backgroundColor: bar,
+        showDragHandle: true,
+        builder: (_) => ListenableBuilder(
+          listenable: Listenable.merge([accentN, bgN, playerN]),
+          builder: (_, __) => Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Accent color', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 12, runSpacing: 12, children: [
+                for (final c in accents)
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () {
+                      accentN.value = Color(c);
+                      saveLook();
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: Color(c),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: accent.toARGB32() == c ? Colors.white : Colors.transparent, width: 3),
+                      ),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 20),
+              const Text('Background', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                for (var i = 0; i < bgs.length; i++)
+                  ChoiceChip(
+                    label: Text(bgs[i].$1),
+                    selected: bgN.value == i,
+                    onSelected: (_) {
+                      bgN.value = i;
+                      saveLook();
+                    },
+                  ),
+              ]),
+              const SizedBox(height: 20),
+              const Text('Player style', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                for (final e in ['Vinyl', 'Card'].indexed)
+                  ChoiceChip(
+                    label: Text(e.$2),
+                    selected: playerN.value == e.$1,
+                    onSelected: (_) {
+                      playerN.value = e.$1;
+                      saveLook();
+                    },
+                  ),
+              ]),
+            ]),
+          ),
+        ),
+      );
+
   void _toast(String text) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -343,9 +410,10 @@ class _HomeState extends State<Home> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             const Text('GoonBar', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-            const Text('200', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: accent)),
+            Text('200', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: accent)),
             const Spacer(),
             IconButton(onPressed: _toggleRx, tooltip: 'TV mode', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
+            IconButton(onPressed: _look, tooltip: 'Appearance', icon: const Icon(Icons.palette_outlined)),
             IconButton(
               onPressed: tab == 0 ? _addMusic : _newPlaylist,
               icon: Icon(tab == 0 ? Icons.add_rounded : Icons.playlist_add_rounded),
@@ -422,7 +490,7 @@ class _HomeState extends State<Home> {
           title: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Text('${e.value.length} tracks', style: const TextStyle(color: Colors.white38)),
           leading: IconButton(
-            icon: const Icon(Icons.play_circle_fill_rounded, color: accent),
+            icon: Icon(Icons.play_circle_fill_rounded, color: accent),
             onPressed: e.value.isEmpty ? null : () => _play(e.value, 0),
           ),
           children: [
@@ -450,9 +518,9 @@ class _HomeState extends State<Home> {
     final val = pos.inMilliseconds.clamp(0, max.toInt()).toDouble();
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFF15151B),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: bar,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextButton(
