@@ -2,8 +2,37 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
-const accent = Color(0xFFB4FF3C);
+final accentN = ValueNotifier<Color>(const Color(0xFFB4FF3C));
+final bgN = ValueNotifier<int>(0);
+final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
+
+Color get accent => accentN.value;
+Color get bg => bgs[bgN.value].$2;
+Color get bar => bgs[bgN.value].$3;
+
+const bgs = [
+  ('Dark', Color(0xFF0B0B0F), Color(0xFF15151B)),
+  ('AMOLED', Color(0xFF000000), Color(0xFF0D0D0D)),
+  ('Midnight', Color(0xFF0A0F1E), Color(0xFF121A30)),
+  ('Mocha', Color(0xFF120D0B), Color(0xFF1E1613)),
+];
+const accents = [0xFFB4FF3C, 0xFFFF4D8D, 0xFF4DD2FF, 0xFFFFB020, 0xFFA855F7, 0xFFFF5A36, 0xFF2EE6A6, 0xFFFFFFFF];
+
+Future<void> loadLook() async {
+  final sp = await SharedPreferences.getInstance();
+  accentN.value = Color(sp.getInt('accent') ?? 0xFFB4FF3C);
+  bgN.value = (sp.getInt('bg') ?? 0).clamp(0, bgs.length - 1);
+  playerN.value = sp.getInt('ps') ?? 0;
+}
+
+Future<void> saveLook() async {
+  final sp = await SharedPreferences.getInstance();
+  await sp.setInt('accent', accent.toARGB32());
+  await sp.setInt('bg', bgN.value);
+  await sp.setInt('ps', playerN.value);
+}
 
 /// path -> {title, artist, cover}
 Map<String, Map<String, String>> meta = {};
@@ -19,10 +48,10 @@ String fmt(Duration d) {
   return d.inHours > 0 ? '${d.inHours}:$m:$s' : '${d.inMinutes}:$s';
 }
 
-Widget coverBox(String path, double size, bool current, {String? cover}) {
+Widget coverBox(String path, double size, bool current, {String? cover, double? radius}) {
   final c = cover ?? coverOf(path);
   return ClipRRect(
-    borderRadius: BorderRadius.circular(size / 4),
+    borderRadius: BorderRadius.circular(radius ?? size / 4),
     child: Container(
       width: size,
       height: size,
