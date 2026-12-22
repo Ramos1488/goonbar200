@@ -9,6 +9,7 @@ import 'common.dart';
 String? castTarget; // null = this device
 String? relayHost; // PC that shows my music in Discord
 final knownDevs = <String, String>{};
+final syncPeers = <String>{}; // devices playing in sync with this one
 
 class DevicesSheet extends StatefulWidget {
   final AudioPlayer player;
@@ -55,7 +56,7 @@ class _DevicesSheetState extends State<DevicesSheet> {
     } catch (_) {}
   }
 
-  Future<void> _cast(String ip) async {
+  Future<void> _cast(String ip, {bool keep = false}) async {
     final q = widget.queue(), pl = widget.player;
     if (q.isEmpty) return;
     try {
@@ -70,11 +71,13 @@ class _DevicesSheetState extends State<DevicesSheet> {
         'loop': pl.loopMode.index,
         'shuffle': pl.shuffleModeEnabled,
       });
-      pl.pause();
-      if (mounted) setState(() {
-        castTarget = ip;
-        st = s;
-      });
+      if (!keep) {
+        pl.pause();
+        if (mounted) setState(() {
+          castTarget = ip;
+          st = s;
+        });
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not reach that device 🗿')));
     }
@@ -136,15 +139,30 @@ class _DevicesSheetState extends State<DevicesSheet> {
               title: Text(e.value),
               subtitle: Text(e.key, style: const TextStyle(color: Colors.white38)),
               onTap: () => _cast(e.key),
-              trailing: IconButton(
-                tooltip: 'Show my music in Discord via this PC',
-                icon: Icon(Icons.forum_rounded, color: relayHost == e.key ? accent : Colors.white38),
-                onPressed: () {
-                  relayHost = relayHost == e.key ? null : e.key;
-                  widget.onRelay();
-                  setState(() {});
-                },
-              ),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'Listen together (synced)',
+                  icon: Icon(Icons.sync_rounded, color: syncPeers.contains(e.key) ? accent : Colors.white38),
+                  onPressed: () async {
+                    if (syncPeers.contains(e.key)) {
+                      syncPeers.remove(e.key);
+                    } else {
+                      await _cast(e.key, keep: true);
+                      syncPeers.add(e.key);
+                    }
+                    setState(() {});
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Show my music in Discord via this PC',
+                  icon: Icon(Icons.forum_rounded, color: relayHost == e.key ? accent : Colors.white38),
+                  onPressed: () {
+                    relayHost = relayHost == e.key ? null : e.key;
+                    widget.onRelay();
+                    setState(() {});
+                  },
+                ),
+              ]),
             ),
           const Divider(),
           if (remote) ...[
