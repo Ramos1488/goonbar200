@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final accentN = ValueNotifier<Color>(const Color(0xFFB4FF3C));
 final bgN = ValueNotifier<int>(0);
+final eqN = ValueNotifier<bool>(true);
+final spinN = ValueNotifier<bool>(true);
+const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
 final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
 
 Color get accent => accentN.value;
@@ -25,6 +28,8 @@ Future<void> loadLook() async {
   accentN.value = Color(sp.getInt('accent') ?? 0xFFB4FF3C);
   bgN.value = (sp.getInt('bg') ?? 0).clamp(0, bgs.length - 1);
   playerN.value = sp.getInt('ps') ?? 0;
+  eqN.value = sp.getBool('eq') ?? true;
+  spinN.value = sp.getBool('spin') ?? true;
 }
 
 Future<void> saveLook() async {
@@ -32,6 +37,8 @@ Future<void> saveLook() async {
   await sp.setInt('accent', accent.toARGB32());
   await sp.setInt('bg', bgN.value);
   await sp.setInt('ps', playerN.value);
+  await sp.setBool('eq', eqN.value);
+  await sp.setBool('spin', spinN.value);
 }
 
 /// path -> {title, artist, cover}
