@@ -11,7 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cast.dart';
 import 'common.dart';
+import 'devices.dart';
 import 'discord.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'now_playing.dart';
 
 // Discord Developer Portal -> New Application "GoonBar200" -> Application ID
@@ -56,6 +58,13 @@ String pick(List<String> l) => l[rnd.nextInt(l.length)];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadLook();
+  if (Platform.isAndroid) {
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'com.example.goonbar200.audio',
+      androidNotificationChannelName: 'GoonBar200',
+      androidNotificationOngoing: true,
+    );
+  }
   if (Platform.isWindows) {
     JustAudioMediaKit.ensureInitialized();
     await Discord.init(discordAppId);
@@ -107,6 +116,7 @@ class _HomeState extends State<Home> {
   String meme = memes[0];
   final tagline = pick(taglines);
   bool rx = false;
+  String? rxIp;
 
   @override
   void initState() {
@@ -146,6 +156,7 @@ class _HomeState extends State<Home> {
     meta = (jsonDecode(sp.getString('meta') ?? '{}') as Map)
         .map((k, v) => MapEntry(k as String, Map<String, String>.from(v)));
     rx = sp.getBool('rx') ?? false;
+    relayHost = sp.getString('relay');
     setState(() {
       library = lib.where((f) => File(f).existsSync()).toList();
       playlists = pl;
@@ -162,13 +173,19 @@ class _HomeState extends State<Home> {
 
   // Discord Rich Presence (Windows). Start/end timestamps = time bar in Discord.
   void _rpc() {
-    if (!Platform.isWindows) return;
-    if (idx < 0 || idx >= queue.length || !playing || dur == Duration.zero) {
-      Discord.clear();
-      return;
+    final ok = idx >= 0 && idx < queue.length && playing && dur != Duration.zero;
+    final f = ok ? queue[idx] : '';
+    final t = !ok ? '' : artistOf(f).isEmpty ? title(f) : '${title(f)} — ${artistOf(f)}';
+    if (Platform.isWindows) {
+      if (!ok) {
+        Discord.clear();
+      } else {
+        final start = DateTime.now().millisecondsSinceEpoch - pos.inMilliseconds;
+        Discord.set(t, start, start + dur.inMilliseconds);
+      }
+    } else if (relayHost != null) {
+      Cast.fire(relayHost!, ok ? {'cmd': 'presence', 'title': t, 'pos': pos.inMilliseconds, 'dur': dur.inMilliseconds} : {'cmd': 'presence_off'});
     }
-    final start = DateTime.now().millisecondsSinceEpoch - pos.inMilliseconds;
-    Discord.set(artistOf(queue[idx]).isEmpty ? title(queue[idx]) : '${title(queue[idx])} — ${artistOf(queue[idx])}', start, start + dur.inMilliseconds);
   }
 
   void _openNow() => Navigator.of(context).push(PageRouteBuilder(
@@ -196,10 +213,9 @@ class _HomeState extends State<Home> {
 
   Future<void> _startRx() async {
     try {
-      await Cast.startReceiver(Platform.localHostname, (url, t, a) {
-        meta[url] = {'title': t, 'artist': a};
-        _play([url], 0);
-      });
+      await Cast.startReceiver(Platform.localHostname, _onCmd);
+      rxIp = await Cast.localIp();
+      if (mounted) setState(() {});
     } catch (_) {
       _toast('Could not start TV mode');
     }
@@ -235,26 +251,70 @@ class _HomeState extends State<Home> {
     await _save();
   }
 
-  Future<void> _castTo(String path) async {
-    _toast('Looking for TVs on your Wi-Fi…');
-    final devs = await Cast.discover();
-    if (!mounted) return;
-    if (devs.isEmpty) {
-      _toast('No TVs found. Turn on TV mode on the TV (cast icon) 🗿');
-      return;
+  Future<void> _castTo(String _) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: bar,
+        showDragHandle: true,
+        builder: (_) => DevicesSheet(player: player, queue: () => queue, onRelay: _saveRelay),
+      );
+
+  Future<void> _saveRelay() async {
+    final sp = await SharedPreferences.getInstance();
+    relayHost == null ? await sp.remove('relay') : await sp.setString('relay', relayHost!);
+  }
+
+  Future<Map<String, dynamic>> _onCmd(Map<String, dynamic> c) async {
+    switch (c['cmd']) {
+      case 'play':
+        {
+          final items = (c['items'] as List).cast<Map>();
+          for (final it in items) {
+            meta[it['url'] as String] = {'title': '${it['title']}', 'artist': '${it['artist']}'};
+          }
+          await _play([for (final it in items) it['url'] as String], (c['index'] as int?) ?? 0);
+          if (c['loop'] != null) player.setLoopMode(LoopMode.values[c['loop'] as int]);
+          if (c['shuffle'] != null) player.setShuffleModeEnabled(c['shuffle'] == true);
+          final p0 = (c['pos'] as int?) ?? 0;
+          if (p0 > 0) player.seek(Duration(milliseconds: p0));
+        }
+      case 'pause':
+        player.pause();
+      case 'resume':
+        player.play();
+      case 'seek':
+        player.seek(Duration(milliseconds: c['ms'] as int));
+      case 'volume':
+        player.setVolume((c['v'] as num).toDouble());
+      case 'next':
+        player.seekToNext();
+      case 'prev':
+        player.seekToPrevious();
+      case 'loop':
+        player.setLoopMode(LoopMode.values[c['v'] as int]);
+      case 'shuffle':
+        player.setShuffleModeEnabled(c['v'] == true);
+      case 'presence':
+        {
+          final st0 = DateTime.now().millisecondsSinceEpoch - (c['pos'] as int);
+          Discord.set(c['title'] as String, st0, st0 + (c['dur'] as int));
+        }
+      case 'presence_off':
+        Discord.clear();
     }
-    final ip = devs.length == 1
-        ? devs.keys.first
-        : await showDialog<String>(
-            context: context,
-            builder: (_) => SimpleDialog(title: const Text('Cast to'), children: [
-              for (final e in devs.entries) SimpleDialogOption(onPressed: () => Navigator.pop(context, e.key), child: Text(e.value)),
-            ]),
-          );
-    if (ip == null) return;
-    await Cast.send(ip, path, title(path), artistOf(path));
-    player.pause();
-    _toast('Sent to ${devs[ip]} 📺 ${pick(memes)}');
+    final cur = idx >= 0 && idx < queue.length ? queue[idx] : null;
+    return {
+      'name': Platform.localHostname,
+      'playing': player.playing,
+      'pos': player.position.inMilliseconds,
+      'dur': player.duration?.inMilliseconds ?? 0,
+      'vol': player.volume,
+      'idx': player.currentIndex ?? -1,
+      'title': cur == null ? '' : title(cur),
+      'artist': cur == null ? '' : artistOf(cur),
+      'loop': player.loopMode.index,
+      'shuffle': player.shuffleModeEnabled,
+    };
   }
 
   void _look() => showModalBottomSheet(
@@ -262,7 +322,7 @@ class _HomeState extends State<Home> {
         backgroundColor: bar,
         showDragHandle: true,
         builder: (_) => ListenableBuilder(
-          listenable: Listenable.merge([accentN, bgN, playerN]),
+          listenable: Listenable.merge([accentN, bgN, playerN, eqN, spinN]),
           builder: (_, __) => Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -316,6 +376,25 @@ class _HomeState extends State<Home> {
                     },
                   ),
               ]),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Equalizer bars'),
+                value: eqN.value,
+                onChanged: (v) {
+                  eqN.value = v;
+                  saveLook();
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Spinning cover'),
+                value: spinN.value,
+                onChanged: (v) {
+                  spinN.value = v;
+                  saveLook();
+                },
+              ),
+              const Text('Version $appVersion', style: TextStyle(color: Colors.white38, fontSize: 12)),
             ]),
           ),
         ),
@@ -341,10 +420,21 @@ class _HomeState extends State<Home> {
     _toast('+${paths.length} tracks. ${pick(memes)}');
   }
 
+  AudioSource _src(String f) {
+    final c = coverOf(f);
+    final tag = MediaItem(
+      id: f,
+      title: title(f),
+      artist: artistOf(f).isEmpty ? null : artistOf(f),
+      artUri: c != null && File(c).existsSync() ? Uri.file(c) : null,
+    );
+    return f.startsWith('http') ? AudioSource.uri(Uri.parse(f), tag: tag) : AudioSource.file(f, tag: tag);
+  }
+
   Future<void> _play(List<String> list, int i) async {
     queue = List.of(list);
     await player.setAudioSource(
-      ConcatenatingAudioSource(children: [for (final f in queue) f.startsWith('http') ? AudioSource.uri(Uri.parse(f)) : AudioSource.file(f)]),
+      ConcatenatingAudioSource(children: [for (final f in queue) _src(f)]),
       initialIndex: i,
     );
     player.play();
@@ -412,14 +502,15 @@ class _HomeState extends State<Home> {
             const Text('GoonBar', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
             Text('200', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: accent)),
             const Spacer(),
-            IconButton(onPressed: _toggleRx, tooltip: 'TV mode', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
+            IconButton(onPressed: _toggleRx, tooltip: 'Receiver mode (TV / PC)', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
             IconButton(onPressed: _look, tooltip: 'Appearance', icon: const Icon(Icons.palette_outlined)),
+            IconButton(onPressed: () => _castTo(''), tooltip: 'Devices', icon: const Icon(Icons.speaker_group_rounded)),
             IconButton(
               onPressed: tab == 0 ? _addMusic : _newPlaylist,
               icon: Icon(tab == 0 ? Icons.add_rounded : Icons.playlist_add_rounded),
             ),
           ]),
-          Text(tagline, style: const TextStyle(color: Colors.white54)),
+          Text(rx ? 'TV / PC receiver · ${rxIp ?? '…'}' : tagline, style: const TextStyle(color: Colors.white54)),
           const SizedBox(height: 12),
           Row(children: [
             for (final (i, t) in ['Library', 'Playlists'].indexed)
@@ -544,6 +635,7 @@ class _HomeState extends State<Home> {
           Text(fmt(dur), style: const TextStyle(fontSize: 12, color: Colors.white54)),
         ]),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          shuffleBtn(player),
           IconButton(iconSize: 30, onPressed: has ? player.seekToPrevious : null, icon: const Icon(Icons.skip_previous_rounded)),
           const SizedBox(width: 8),
           IconButton.filled(
@@ -554,6 +646,7 @@ class _HomeState extends State<Home> {
           ),
           const SizedBox(width: 8),
           IconButton(iconSize: 30, onPressed: has ? player.seekToNext : null, icon: const Icon(Icons.skip_next_rounded)),
+          repeatBtn(player),
         ]),
       ]),
     );
