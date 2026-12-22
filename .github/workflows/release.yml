@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source
+        run: |
+          curl -sSL -H "Authorization: Bearer ${{ github.token }}" -o src.zip "https://api.github.com/repos/${{ github.repository }}/zipball/main"
+          unzip -q src.zip
+          cp -r */. .
+      - name: Strip desktop-only Discord plugin
+        run: |
+          sed -i '/flutter_discord_rpc/d' pubspec.yaml
+          printf 'class Discord {\n  static Future<void> init(String appId) async {}\n  static void clear() {}\n  static void set(String t, int s, int e) {}\n}\n' > lib/discord.dart
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create . --platforms=android --project-name goonbar200
+      - name: Android config (SDK, TV, audio service, signing)
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+        run: |
+          cat > fix.kts <<'EOT'
+          subprojects {
+              afterEvaluate {
+                  extensions.findByName("android")?.let { (it as com.android.build.gradle.BaseExtension).compileSdkVersion(36) }
+              }
+          }
+          EOT
+          cat fix.kts android/build.gradle.kts > tmp.kts && mv tmp.kts android/build.gradle.kts
+          f=$(find android/app/src/main -name MainActivity.kt)
+          printf '%s\n\nclass MainActivity : com.ryanheise.audioservice.AudioServiceActivity()\n' "$(head -1 $f)" > $f
+          echo "$KS_B64" | base64 -d > android/app/goon.jks
+          python3 - <<'PY'
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          s=s.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">','<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">',1)
+          perms=''.join('<uses-permission android:name="android.permission.%s"/>\n    '%x for x in ['INTERNET','WAKE_LOCK','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
+          feat='<uses-feature android:name="android.software.leanback" android:required="false"/>\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>\n    '
+          s=s.replace('<application',perms+feat+'<application android:usesCleartextTraffic="true"',1)
+          svc='<service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true" tools:ignore="Instantiatable"><intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter></service>\n        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="true" tools:ignore="Instantiatable"><intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter></receiver>\n    </application>'
+          s=s.replace('</application>',svc,1)
+          s=s.replace('<category android:name="android.intent.category.LAUNCHER"/>','<category android:name="android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>',1)
+          open(p,'w').write(s)
+          g='android/app/build.gradle.kts'
+          t=open(g).read()
+          assert 'signingConfigs.getByName("debug")' in t
+          t=t.replace('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName("release")')
+          t=t.replace('    buildTypes {','    signingConfigs {\n        create("release") {\n            storeFile = file("goon.jks")\n            storePassword = System.getenv("KS_PASS")\n            keyAlias = "goon"\n            keyPassword = System.getenv("KS_PASS")\n        }\n    }\n\n    buildTypes {',1)
+          open(g,'w').write(t)
+          PY
+          cat android/app/src/main/AndroidManifest.xml | head -30
+      - run: flutter pub get
+      - name: Build APK
+        shell: bash
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          flutter build apk --release --build-name=$VERSION --build-number=${{ github.run_number }} --dart-define=VERSION=$VERSION 2>&1 | tee build.log || {
+            msg=$(grep -iE "what went wrong|metadata|requires|compileSdk|error:|e: " -A8 build.log | grep -v "^--$" | head -45 | tr '\n' '|' | cut -c1-4500)
+            echo "::error::$msg"
+            exit 1
+          }
+          cp build/app/outputs/flutter-apk/app-release.apk GoonBar200-$VERSION.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: GoonBar200-${{ env.VERSION }}.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Download source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Headers @{Authorization="Bearer ${{ github.token }}"} -Uri "https://api.github.com/repos/${{ github.repository }}/zipball/main" -OutFile src.zip
+          Expand-Archive src.zip -DestinationPath src
+          $d = (Get-ChildItem src)[0].FullName
+          Copy-Item "$d\*" . -Recurse -Force
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create . --platforms=windows --project-name goonbar200
+      - run: flutter pub get
+      - name: Build Windows
+        shell: pwsh
+        run: |
+          flutter build windows --release --build-name=$env:VERSION --build-number=${{ github.run_number }} --dart-define=VERSION=$env:VERSION 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            $msg = (Get-Content build.log | Select-String -Pattern "error|Error|failed|not found|requires" -Context 0,3 | Select-Object -First 25 | Out-String) -replace "`r?`n","|"
+            Write-Output "::error::$msg"
+            exit 1
+          }
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "GoonBar200-$env:VERSION-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: GoonBar200-${{ env.VERSION }}-windows.zip
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --target main --title "GoonBar200 $VERSION" --notes "GoonBar200 $VERSION. Android APK and Windows zip. Install the APK over the previous version, no uninstall needed."
