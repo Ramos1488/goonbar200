@@ -49,7 +49,7 @@ jobs:
           p='android/app/src/main/AndroidManifest.xml'
           s=open(p).read()
           s=s.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">','<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">',1)
-          perms=''.join('<uses-permission android:name="android.permission.%s"/>\n    '%x for x in ['INTERNET','WAKE_LOCK','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
+          perms=''.join('<uses-permission android:name="android.permission.%s"/>\n    '%x for x in ['INTERNET','REQUEST_INSTALL_PACKAGES','WAKE_LOCK','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
           feat='<uses-feature android:name="android.software.leanback" android:required="false"/>\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>\n    '
           s=s.replace('<application',perms+feat+'<application android:usesCleartextTraffic="true"',1)
           svc='<service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true" tools:ignore="Instantiatable"><intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter></service>\n        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="true" tools:ignore="Instantiatable"><intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter></receiver>\n    </application>'
@@ -64,7 +64,10 @@ jobs:
           open(g,'w').write(t)
           PY
           cat android/app/src/main/AndroidManifest.xml | head -30
-      - run: flutter pub get
+      - name: Pub get
+        shell: bash
+        run: |
+          flutter pub get 2>&1 | tee pub.log || { echo "::error::$(tail -25 pub.log | tr '\n' '|')"; exit 1; }
       - name: Build APK
         shell: bash
         env:
@@ -95,7 +98,11 @@ jobs:
         with:
           channel: stable
       - run: flutter create . --platforms=windows --project-name goonbar200
-      - run: flutter pub get
+      - name: Pub get
+        shell: pwsh
+        run: |
+          flutter pub get 2>&1 | Tee-Object -FilePath pub.log
+          if ($LASTEXITCODE -ne 0) { Write-Output ("::error::" + ((Get-Content pub.log | Select-Object -Last 25) -join "|")); exit 1 }
       - name: Build Windows
         shell: pwsh
         run: |
