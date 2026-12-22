@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -14,7 +15,12 @@ import 'common.dart';
 import 'devices.dart';
 import 'discord.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'desktop.dart';
+import 'lyrics.dart';
 import 'now_playing.dart';
+import 'package:path_provider/path_provider.dart';
+import 'tags.dart';
+import 'update.dart';
 
 // Discord Developer Portal -> New Application "GoonBar200" -> Application ID
 const discordAppId = 'YOUR_DISCORD_APP_ID';
@@ -58,6 +64,7 @@ String pick(List<String> l) => l[rnd.nextInt(l.length)];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadLook();
+  docsDir = (await getApplicationSupportDirectory()).path;
   if (Platform.isAndroid) {
     await JustAudioBackground.init(
       androidNotificationChannelId: 'com.example.goonbar200.audio',
@@ -67,6 +74,7 @@ Future<void> main() async {
   }
   if (Platform.isWindows) {
     JustAudioMediaKit.ensureInitialized();
+    await Desktop.preInit();
     await Discord.init(discordAppId);
   }
   runApp(const GoonBarApp());
@@ -105,7 +113,7 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
-  final player = AudioPlayer();
+  late final player = AudioPlayer(audioPipeline: Platform.isAndroid ? AudioPipeline(androidAudioEffects: [eqFx, loudFx]) : null);
   List<String> library = [];
   Map<String, List<String>> playlists = {};
   List<String> queue = [];
@@ -117,11 +125,17 @@ class _HomeState extends State<Home> {
   final tagline = pick(taglines);
   bool rx = false;
   String? rxIp;
+  String query = '';
+  int sortMode = 0;
+  bool mini = false;
+  int listenSec = 0, plays = 0;
+  Timer? ticker;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _startTickers();
     player.positionStream.listen((d) => setState(() => pos = d));
     player.durationStream.listen((d) {
       setState(() => dur = d ?? Duration.zero);
@@ -130,6 +144,7 @@ class _HomeState extends State<Home> {
     player.currentIndexStream.listen((i) {
       setState(() {
         idx = i ?? -1;
+        if (i != null) plays++;
         meme = pick(memes);
       });
       _rpc();
@@ -144,6 +159,7 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    ticker?.cancel();
     player.dispose();
     super.dispose();
   }
@@ -157,11 +173,15 @@ class _HomeState extends State<Home> {
         .map((k, v) => MapEntry(k as String, Map<String, String>.from(v)));
     rx = sp.getBool('rx') ?? false;
     relayHost = sp.getString('relay');
+    fav = Set<String>.from(jsonDecode(sp.getString('fav') ?? '[]'));
+    listenSec = sp.getInt('sec') ?? 0;
+    plays = sp.getInt('plays') ?? 0;
     setState(() {
       library = lib.where((f) => File(f).existsSync()).toList();
       playlists = pl;
     });
     if (rx) _startRx();
+    _scanTags();
   }
 
   Future<void> _save() async {
@@ -169,6 +189,7 @@ class _HomeState extends State<Home> {
     await sp.setString('lib', jsonEncode(library));
     await sp.setString('pl', jsonEncode(playlists));
     await sp.setString('meta', jsonEncode({for (final e in meta.entries) if (!e.key.startsWith('http')) e.key: e.value}));
+    await sp.setString('fav', jsonEncode(fav.toList()));
   }
 
   // Discord Rich Presence (Windows). Start/end timestamps = time bar in Discord.
@@ -186,6 +207,78 @@ class _HomeState extends State<Home> {
     } else if (relayHost != null) {
       Cast.fire(relayHost!, ok ? {'cmd': 'presence', 'title': t, 'pos': pos.inMilliseconds, 'dur': dur.inMilliseconds} : {'cmd': 'presence_off'});
     }
+  }
+
+  void _startTickers() {
+    ticker = Timer.periodic(const Duration(seconds: 10), (_) async {
+      if (!playing) return;
+      listenSec += 10;
+      if (listenSec % 3600 == 0) _toast('Achievement: ${listenSec ~/ 3600}h of music. ${pick(memes)} 🏆');
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt('sec', listenSec);
+      await sp.setInt('plays', plays);
+    });
+    Timer.periodic(const Duration(seconds: 4), (_) {
+      for (final ip in syncPeers) {
+        Cast.fire(ip, {'cmd': 'sync', 'idx': player.currentIndex ?? 0, 'pos': player.position.inMilliseconds, 'playing': player.playing});
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) checkUpdate(context);
+    });
+    if (Platform.isWindows) {
+      Desktop.init(toggle: () => playing ? player.pause() : player.play(), next: player.seekToNext, prev: player.seekToPrevious);
+    }
+  }
+
+  Future<void> _scanTags() async {
+    var changed = false;
+    for (final f in List.of(library)) {
+      if (meta[f] == null) {
+        await readTags(f);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await _save();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _toggleMini() {
+    setState(() => mini = !mini);
+    Desktop.setMini(mini);
+  }
+
+  void _menu(String v, String path, VoidCallback? onRemove) {
+    switch (v) {
+      case 'pl':
+        _addToPlaylist(path);
+      case 'info':
+        _editInfo(path);
+      case 'cast':
+        _castTo(path);
+      case 'lyrics':
+        _pickLyrics(path);
+      case 'fav':
+        setState(() => fav.contains(path) ? fav.remove(path) : fav.add(path));
+        _save();
+      default:
+        onRemove?.call();
+    }
+  }
+
+  Future<void> _pickLyrics(String path) async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['lrc', 'txt']);
+    final src = r?.files.single.path;
+    if (src == null || docsDir == null) return;
+    final dst = '$docsDir/lyrics/${path.hashCode.toRadixString(36)}.lrc';
+    await File(dst).create(recursive: true);
+    await File(src).copy(dst);
+    meta[path] = {...?meta[path], 'lrc': dst};
+    dropLyricsCache(path);
+    await _save();
+    _toast('Lyrics attached 🎤');
   }
 
   void _openNow() => Navigator.of(context).push(PageRouteBuilder(
@@ -224,12 +317,14 @@ class _HomeState extends State<Home> {
   Future<void> _editInfo(String path) async {
     final m = Map<String, String>.from(meta[path] ?? {});
     final c = TextEditingController(text: m['artist'] ?? '');
+    final t = TextEditingController(text: title(path));
     await showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (_, set) => AlertDialog(
           title: Text(title(path), maxLines: 1, overflow: TextOverflow.ellipsis),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: t, decoration: const InputDecoration(hintText: 'Title')),
             TextField(controller: c, decoration: const InputDecoration(hintText: 'Artist')),
             const SizedBox(height: 12),
             coverBox(path, 90, false, cover: m['cover']),
@@ -247,6 +342,8 @@ class _HomeState extends State<Home> {
       ),
     );
     m['artist'] = c.text.trim();
+    m['title'] = t.text.trim();
+    if (m['title']!.isEmpty) m.remove('title');
     setState(() => meta[path] = m);
     await _save();
   }
@@ -298,6 +395,16 @@ class _HomeState extends State<Home> {
         {
           final st0 = DateTime.now().millisecondsSinceEpoch - (c['pos'] as int);
           Discord.set(c['title'] as String, st0, st0 + (c['dur'] as int));
+        }
+      case 'sync':
+        {
+          final i = c['idx'] as int, p0 = c['pos'] as int;
+          if (player.currentIndex != i) {
+            await player.seek(Duration(milliseconds: p0), index: i);
+          } else if ((player.position.inMilliseconds - p0).abs() > 500) {
+            await player.seek(Duration(milliseconds: p0));
+          }
+          c['playing'] == true ? player.play() : player.pause();
         }
       case 'presence_off':
         Discord.clear();
@@ -395,6 +502,9 @@ class _HomeState extends State<Home> {
                 },
               ),
               const Text('Version $appVersion', style: TextStyle(color: Colors.white38, fontSize: 12)),
+              const SizedBox(height: 8),
+              Text('Listened ${fmt(Duration(seconds: listenSec))} · $plays tracks · ${verdict(listenSec)}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              TextButton.icon(onPressed: () => checkUpdate(context, manual: true), icon: const Icon(Icons.system_update_alt_rounded), label: const Text('Check for updates')),
             ]),
           ),
         ),
@@ -414,7 +524,10 @@ class _HomeState extends State<Home> {
     final res = await FilePicker.platform
         .pickFiles(type: FileType.audio, allowMultiple: true);
     if (res == null) return;
-    final paths = res.paths.whereType<String>().where((x) => !library.contains(x));
+    final paths = res.paths.whereType<String>().where((x) => !library.contains(x)).toList();
+    for (final f in paths) {
+      await readTags(f);
+    }
     setState(() => library.addAll(paths));
     await _save();
     _toast('+${paths.length} tracks. ${pick(memes)}');
@@ -487,8 +600,9 @@ class _HomeState extends State<Home> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          _header(),
-          Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 0 ? _libraryView() : _playlistsView()))),
+          if (!mini) _header(),
+          if (mini) Align(alignment: Alignment.topRight, child: IconButton(onPressed: _toggleMini, icon: const Icon(Icons.open_in_full_rounded))),
+          if (!mini) Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 1 ? _playlistsView() : _libraryView()))),
           _playerBar(),
         ]),
       ),
@@ -505,15 +619,16 @@ class _HomeState extends State<Home> {
             IconButton(onPressed: _toggleRx, tooltip: 'Receiver mode (TV / PC)', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
             IconButton(onPressed: _look, tooltip: 'Appearance', icon: const Icon(Icons.palette_outlined)),
             IconButton(onPressed: () => _castTo(''), tooltip: 'Devices', icon: const Icon(Icons.speaker_group_rounded)),
+            if (Platform.isWindows) IconButton(onPressed: _toggleMini, tooltip: 'Mini player', icon: const Icon(Icons.picture_in_picture_alt_rounded)),
             IconButton(
-              onPressed: tab == 0 ? _addMusic : _newPlaylist,
-              icon: Icon(tab == 0 ? Icons.add_rounded : Icons.playlist_add_rounded),
+              onPressed: tab == 1 ? _newPlaylist : _addMusic,
+              icon: Icon(tab == 1 ? Icons.playlist_add_rounded : Icons.add_rounded),
             ),
           ]),
           Text(rx ? 'TV / PC receiver · ${rxIp ?? '…'}' : tagline, style: const TextStyle(color: Colors.white54)),
           const SizedBox(height: 12),
           Row(children: [
-            for (final (i, t) in ['Library', 'Playlists'].indexed)
+            for (final (i, t) in ['Library', 'Playlists', 'Favorites'].indexed)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -526,22 +641,68 @@ class _HomeState extends State<Home> {
         ]),
       );
 
+  List<String> _view(List<String> base) {
+    final q = query.toLowerCase();
+    final l = base.where((f) => q.isEmpty || title(f).toLowerCase().contains(q) || artistOf(f).toLowerCase().contains(q)).toList();
+    if (sortMode == 1) l.sort((x, y) => title(x).toLowerCase().compareTo(title(y).toLowerCase()));
+    if (sortMode == 2) l.sort((x, y) => artistOf(x).toLowerCase().compareTo(artistOf(y).toLowerCase()));
+    return l;
+  }
+
   Widget _libraryView() {
-    if (library.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Text(pick(emptyLib), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54, fontSize: 16)),
-        ),
-      );
-    }
-    return ListView.builder(
-      itemCount: library.length,
-      itemBuilder: (_, i) => _trackTile(library[i], () => _play(library, i), onRemove: () async {
-        setState(() => library.removeAt(i));
-        await _save();
-      }),
-    );
+    final list = _view(tab == 2 ? library.where(fav.contains).toList() : library);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              onChanged: (v) => setState(() => query = v),
+              decoration: InputDecoration(
+                hintText: 'Search',
+                prefixIcon: const Icon(Icons.search_rounded),
+                isDense: true,
+                filled: true,
+                fillColor: bar,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          PopupMenuButton<int>(
+            icon: const Icon(Icons.sort_rounded),
+            onSelected: (v) => setState(() => sortMode = v),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 0, child: Text('Added')),
+              PopupMenuItem(value: 1, child: Text('Title')),
+              PopupMenuItem(value: 2, child: Text('Artist')),
+            ],
+          ),
+        ]),
+      ),
+      Expanded(
+        child: list.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Text(
+                    library.isEmpty ? pick(emptyLib) : tab == 2 && fav.isEmpty ? 'No favorites yet. Use the track menu ⋮' : 'Nothing found 🗿',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white54, fontSize: 16),
+                  ),
+                ),
+              )
+            : ListView.builder(
+                itemCount: list.length,
+                itemBuilder: (_, i) => _trackTile(list[i], () => _play(list, i), onRemove: () async {
+                  setState(() {
+                    library.remove(list[i]);
+                    fav.remove(list[i]);
+                  });
+                  await _save();
+                }),
+              ),
+      ),
+    ]);
   }
 
   Widget _trackTile(String path, VoidCallback onTap, {VoidCallback? onRemove}) =>
@@ -560,11 +721,13 @@ class _HomeState extends State<Home> {
       subtitle: artistOf(path).isEmpty ? null : Text(artistOf(path), maxLines: 1, style: const TextStyle(color: Colors.white38)),
       onTap: onTap,
       trailing: PopupMenuButton<String>(
-        onSelected: (v) => v == 'pl' ? _addToPlaylist(path) : v == 'info' ? _editInfo(path) : v == 'cast' ? _castTo(path) : onRemove?.call(),
+        onSelected: (v) => _menu(v, path, onRemove),
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'pl', child: Text('Add to playlist')),
           const PopupMenuItem(value: 'info', child: Text('Artist & cover')),
-          const PopupMenuItem(value: 'cast', child: Text('Cast to TV')),
+          PopupMenuItem(value: 'fav', child: Text(fav.contains(path) ? 'Remove from favorites' : 'Add to favorites')),
+          const PopupMenuItem(value: 'lyrics', child: Text('Attach lyrics (.lrc)')),
+          const PopupMenuItem(value: 'cast', child: Text('Devices')),
           if (onRemove != null) const PopupMenuItem(value: 'rm', child: Text('Remove')),
         ],
       ),
