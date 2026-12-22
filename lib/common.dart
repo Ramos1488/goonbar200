@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,6 +11,22 @@ final bgN = ValueNotifier<int>(0);
 final eqN = ValueNotifier<bool>(true);
 final spinN = ValueNotifier<bool>(true);
 const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
+final eqFx = AndroidEqualizer();
+final loudFx = AndroidLoudnessEnhancer();
+Set<String> fav = {};
+String? docsDir;
+Timer? sleepTimer;
+
+String verdict(int s) => s < 600
+    ? 'NPC, just warming up'
+    : s < 3600
+        ? 'Casual listener'
+        : s < 36000
+            ? 'Certified Sigma 🗿'
+            : s < 180000
+                ? 'Ear-gasm enjoyer 🔥'
+                : 'Final Boss of Music 👑';
+
 final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
 
 Color get accent => accentN.value;
