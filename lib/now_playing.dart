@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'common.dart';
+import 'fx.dart';
+import 'lyrics.dart';
 
 Widget shuffleBtn(AudioPlayer p) => StreamBuilder<bool>(
       stream: p.shuffleModeEnabledStream,
@@ -57,6 +59,21 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  Future<void> _sleep() async {
+    final m = await showDialog<int>(
+      context: context,
+      builder: (_) => SimpleDialog(title: const Text('Sleep timer'), children: [
+        for (final v in [0, 15, 30, 60, 90]) SimpleDialogOption(onPressed: () => Navigator.pop(context, v), child: Text(v == 0 ? 'Off' : '$v min')),
+      ]),
+    );
+    if (m == null) return;
+    sleepTimer?.cancel();
+    if (m > 0) sleepTimer = Timer(Duration(minutes: m), () => widget.player.pause());
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m == 0 ? 'Sleep timer off' : 'Music stops in $m min. Sleep well, sigma 😴')));
+  }
+
+  void _fx() => showModalBottomSheet<void>(context: context, backgroundColor: bar, showDragHandle: true, builder: (_) => const FxSheet());
+
   Widget _card(String? path) {
     final pl = widget.player;
     final cv = path == null ? null : coverOf(path);
@@ -87,7 +104,9 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
             Row(children: [
               IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
               const Spacer(),
-              IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
+              IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
+                  IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
+                  IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
             ]),
             const Spacer(),
             Center(
@@ -115,6 +134,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                 Text(path == null || artistOf(path).isEmpty ? 'Unknown artist' : artistOf(path), style: TextStyle(color: accent, fontSize: 16)),
               ]),
             ),
+            LyricsLine(player: pl, path: path),
             StreamBuilder<Duration>(
               stream: pl.positionStream,
               builder: (_, ps) {
@@ -190,6 +210,8 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                 Row(children: [
                   IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
                   const Spacer(),
+                  IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
+                  IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
                   IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
                 ]),
                 const Spacer(),
@@ -240,7 +262,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                     Text(path == null || artistOf(path).isEmpty ? 'Unknown artist' : artistOf(path), style: const TextStyle(color: Colors.white54)),
                   ]),
                 ),
-                const SizedBox(height: 12),
+                LyricsLine(player: pl, path: path),
                 StreamBuilder<Duration>(
                   stream: pl.positionStream,
                   builder: (_, ps) {
