@@ -8,6 +8,25 @@ import 'package:just_audio/just_audio.dart';
 
 import 'common.dart';
 
+Widget shuffleBtn(AudioPlayer p) => StreamBuilder<bool>(
+      stream: p.shuffleModeEnabledStream,
+      builder: (_, s) => IconButton(
+        onPressed: () => p.setShuffleModeEnabled(!(s.data ?? false)),
+        icon: Icon(Icons.shuffle_rounded, color: (s.data ?? false) ? accent : Colors.white38),
+      ),
+    );
+
+Widget repeatBtn(AudioPlayer p) => StreamBuilder<LoopMode>(
+      stream: p.loopModeStream,
+      builder: (_, s) {
+        final m = s.data ?? LoopMode.off;
+        return IconButton(
+          onPressed: () => p.setLoopMode(LoopMode.values[(m.index + 1) % 3]),
+          icon: Icon(m == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded, color: m == LoopMode.off ? Colors.white38 : accent),
+        );
+      },
+    );
+
 class NowPlaying extends StatefulWidget {
   final AudioPlayer player;
   final List<String> Function() queue;
@@ -26,8 +45,8 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    if (widget.player.playing) spin.repeat();
-    sub = widget.player.playingStream.listen((p) => p ? spin.repeat() : spin.stop());
+    if (widget.player.playing && spinN.value) spin.repeat();
+    sub = widget.player.playingStream.listen((p) => p && spinN.value ? spin.repeat() : spin.stop());
   }
 
   @override
@@ -118,7 +137,8 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
               builder: (_, s) {
                 final on = s.data ?? false;
                 return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                  IconButton(iconSize: 40, onPressed: pl.seekToPrevious, icon: const Icon(Icons.skip_previous_rounded)),
+                  shuffleBtn(pl),
+                      IconButton(iconSize: 40, onPressed: pl.seekToPrevious, icon: const Icon(Icons.skip_previous_rounded)),
                   IconButton.filled(
                     iconSize: 44,
                     style: IconButton.styleFrom(
@@ -135,6 +155,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                     ),
                   ),
                   IconButton(iconSize: 40, onPressed: pl.seekToNext, icon: const Icon(Icons.skip_next_rounded)),
+                      repeatBtn(pl),
                 ]);
               },
             ),
@@ -189,7 +210,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                   ),
                 ),
                 const SizedBox(height: 28),
-                SizedBox(
+                if (eqN.value) SizedBox(
                   height: 44,
                   child: AnimatedBuilder(
                     animation: eq,
@@ -240,6 +261,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                   builder: (_, s) {
                     final on = s.data ?? false;
                     return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      shuffleBtn(pl),
                       IconButton(iconSize: 40, onPressed: pl.seekToPrevious, icon: const Icon(Icons.skip_previous_rounded)),
                       const SizedBox(width: 12),
                       IconButton.filled(
@@ -254,6 +276,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                       ),
                       const SizedBox(width: 12),
                       IconButton(iconSize: 40, onPressed: pl.seekToNext, icon: const Icon(Icons.skip_next_rounded)),
+                      repeatBtn(pl),
                     ]);
                   },
                 ),
