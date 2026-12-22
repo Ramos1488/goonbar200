@@ -3,19 +3,20 @@ import 'dart:convert';
 import 'dart:io';
 
 const _discoveryPort = 45454, _ctlPort = 45455, _filePort = 45456;
+typedef CastHandler = Future<Map<String, dynamic>> Function(Map<String, dynamic> cmd);
 
-/// Local-network casting: TV runs a receiver, phone discovers it by UDP
-/// broadcast, serves the file over HTTP and tells the TV to play the URL.
+/// LAN remote control. A receiver (TV / PC) listens for UDP discovery and
+/// JSON commands over HTTP; a controller serves local files over HTTP.
 class Cast {
   static RawDatagramSocket? _udp;
   static HttpServer? _ctl, _files;
   static final _served = <String, String>{};
 
-  static Future<void> startReceiver(
-      String name, void Function(String url, String title, String artist) onPlay) async {
+  static Future<void> startReceiver(String name, CastHandler onCmd) async {
     await stopReceiver();
     final udp = await RawDatagramSocket.bind(InternetAddress.anyIPv4, _discoveryPort, reuseAddress: true);
     _udp = udp;
+    udp.broadcastEnabled = true;
     udp.listen((e) {
       if (e != RawSocketEvent.read) return;
       final d = udp.receive();
@@ -27,9 +28,9 @@ class Cast {
     _ctl = srv;
     srv.listen((r) async {
       try {
-        final b = jsonDecode(await utf8.decodeStream(r)) as Map;
-        onPlay(b['url'], b['title'] ?? '', b['artist'] ?? '');
-        r.response.statusCode = 200;
+        final res = await onCmd(jsonDecode(await utf8.decodeStream(r)) as Map<String, dynamic>);
+        r.response.headers.contentType = ContentType.json;
+        r.response.write(jsonEncode(res));
       } catch (_) {
         r.response.statusCode = 400;
       }
@@ -44,7 +45,7 @@ class Cast {
     _ctl = null;
   }
 
-  /// ip -> device name
+  /// ip -> device name. Broadcasts to 255.255.255.255 and every /24 subnet.
   static Future<Map<String, String>> discover() async {
     final found = <String, String>{};
     final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
@@ -56,24 +57,60 @@ class Cast {
       final t = utf8.decode(d.data, allowMalformed: true);
       if (t.startsWith('GOONBAR!')) found[d.address.address] = t.substring(8);
     });
-    s.send(utf8.encode('GOONBAR?'), InternetAddress('255.255.255.255'), _discoveryPort);
-    await Future.delayed(const Duration(seconds: 2));
+    final targets = <InternetAddress>[InternetAddress('255.255.255.255')];
+    for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+      for (final a in i.addresses) {
+        final o = a.address.split('.');
+        targets.add(InternetAddress('${o[0]}.${o[1]}.${o[2]}.255'));
+      }
+    }
+    for (var n = 0; n < 3; n++) {
+      for (final t in targets) {
+        try {
+          s.send(utf8.encode('GOONBAR?'), t, _discoveryPort);
+        } catch (_) {}
+      }
+      await Future.delayed(const Duration(milliseconds: 800));
+    }
     s.close();
     return found;
   }
 
-  static Future<void> send(String host, String path, String title, String artist) async {
+  static Future<Map<String, dynamic>> cmd(String host, Map<String, dynamic> c) async {
+    final cl = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final rq = await cl.postUrl(Uri.parse('http://$host:$_ctlPort/'));
+      rq.headers.contentType = ContentType.json;
+      rq.write(jsonEncode(c));
+      final rs = await rq.close();
+      return jsonDecode(await utf8.decodeStream(rs)) as Map<String, dynamic>;
+    } finally {
+      cl.close(force: true);
+    }
+  }
+
+  static void fire(String host, Map<String, dynamic> c) {
+    cmd(host, c).catchError((_) => <String, dynamic>{});
+  }
+
+  /// Serves a local file over HTTP, returns the URL the other device should open.
+  static Future<String> serve(String host, String path) async {
     _files ??= await _startFiles();
     final id = path.hashCode.toRadixString(36);
     _served[id] = path;
     final me = await _myIp(host);
-    final name = Uri.encodeComponent(path.split(RegExp(r'[\\/]')).last);
-    final c = HttpClient();
-    final rq = await c.postUrl(Uri.parse('http://$host:$_ctlPort/'));
-    rq.headers.contentType = ContentType.json;
-    rq.write(jsonEncode({'url': 'http://$me:$_filePort/$id/$name', 'title': title, 'artist': artist}));
-    await (await rq.close()).drain();
-    c.close();
+    return 'http://$me:$_filePort/$id/${Uri.encodeComponent(path.split(RegExp(r'[\\/]')).last)}';
+  }
+
+  static Future<String?> localIp() async {
+    String? any;
+    for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+      for (final a in i.addresses) {
+        any ??= a.address;
+        if (a.address.startsWith('192.168.') || a.address.startsWith('10.')) return a.address;
+      }
+    }
+    return any;
   }
 
   static Future<String> _myIp(String host) async {
