@@ -28,6 +28,7 @@ String verdict(int s) => s < 600
                 : 'Final Boss of Music 👑';
 
 String discordId = '';
+String scId = '', scSecret = '';
 final metaTick = ValueNotifier<int>(0);
 final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
 
@@ -49,6 +50,8 @@ Future<void> loadLook() async {
   bgN.value = (sp.getInt('bg') ?? 0).clamp(0, bgs.length - 1);
   playerN.value = sp.getInt('ps') ?? 0;
   discordId = sp.getString('discordId') ?? '';
+  scId = sp.getString('scId') ?? '';
+  scSecret = sp.getString('scSecret') ?? '';
   eqN.value = sp.getBool('eq') ?? true;
   spinN.value = sp.getBool('spin') ?? true;
 }
@@ -59,6 +62,8 @@ Future<void> saveLook() async {
   await sp.setInt('bg', bgN.value);
   await sp.setInt('ps', playerN.value);
   await sp.setString('discordId', discordId);
+  await sp.setString('scId', scId);
+  await sp.setString('scSecret', scSecret);
   await sp.setBool('eq', eqN.value);
   await sp.setBool('spin', spinN.value);
 }
