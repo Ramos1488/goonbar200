@@ -21,7 +21,7 @@ jobs:
       - name: Strip desktop-only Discord plugin
         run: |
           sed -i '/flutter_discord_rpc/d' pubspec.yaml
-          printf 'class Discord {\n  static Future<void> init(String appId) async {}\n  static void clear() {}\n  static void set(String t, int s, int e) {}\n}\n' > lib/discord.dart
+          printf 'class Discord {\n  static String status = "Rich Presence runs in the PC app.";\n  static Future<void> init(String appId) async {}\n  static Future<void> clear() async {}\n  static Future<void> set(String t, int s, int e) async {}\n}\n' > lib/discord.dart
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
