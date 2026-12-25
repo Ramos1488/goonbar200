@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'cast.dart';
 import 'common.dart';
+import 'lyrics.dart';
 
 String? castTarget; // null = this device
 String? relayHost; // PC that shows my music in Discord
@@ -61,7 +63,14 @@ class _DevicesSheetState extends State<DevicesSheet> {
     if (q.isEmpty) return;
     try {
       final items = [
-        for (final f in q) {'url': f.startsWith('http') ? f : await Cast.serve(ip, f), 'title': title(f), 'artist': artistOf(f)}
+        for (final f in q)
+          {
+            'url': f.startsWith('http') ? f : await Cast.serve(ip, f),
+            'title': title(f),
+            'artist': artistOf(f),
+            'lrc': lyricsRaw(f),
+            'cover': (coverOf(f) != null && File(coverOf(f)!).existsSync()) ? await Cast.serve(ip, coverOf(f)!) : null,
+          }
       ];
       final s = await Cast.cmd(ip, {
         'cmd': 'play',
