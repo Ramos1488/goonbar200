@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'common.dart';
 import 'discord.dart';
 import 'fx.dart';
+import 'soundcloud.dart';
 import 'update.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -20,6 +21,8 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final idC = TextEditingController(text: discordId);
+  late final scIdC = TextEditingController(text: scId);
+  late final scSecC = TextEditingController(text: scSecret);
 
   Widget _h(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
@@ -153,6 +156,24 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('Discord desktop must be open, and Settings → Activity Privacy → "Share my activity" must be on.', style: TextStyle(color: Colors.white38, fontSize: 12)),
           ] else
             const Text('Rich Presence runs in the PC app. Open Devices, then tap the forum icon next to your PC: your phone music will show in Discord there.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+          _h('SOUNDCLOUD'),
+          TextField(controller: scIdC, decoration: const InputDecoration(labelText: 'Client ID')),
+          TextField(controller: scSecC, obscureText: true, decoration: const InputDecoration(labelText: 'Client secret')),
+          const SizedBox(height: 12),
+          Row(children: [
+            FilledButton(
+              onPressed: () async {
+                scId = scIdC.text.trim();
+                scSecret = scSecC.text.trim();
+                SC.reset();
+                await saveLook();
+                _say('SoundCloud keys saved 🎧');
+              },
+              child: const Text('Save'),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          const Text('Create an app at soundcloud.com/you/apps and paste its Client ID and secret. Search and streaming need internet. Tracks whose uploader allows downloads can be saved for offline.', style: TextStyle(color: Colors.white38, fontSize: 12)),
           _h('LIBRARY'),
           ListTile(
             contentPadding: EdgeInsets.zero,
