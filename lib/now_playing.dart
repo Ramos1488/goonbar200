@@ -190,7 +190,9 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final pl = widget.player;
     return Scaffold(
-      body: StreamBuilder<int?>(
+      body: ValueListenableBuilder<int>(
+        valueListenable: metaTick,
+        builder: (_, __, ___) => StreamBuilder<int?>(
         stream: pl.currentIndexStream,
         builder: (_, snap) {
           final q = widget.queue();
@@ -307,7 +309,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
             ),
           );
         },
-      ),
+      )),
     );
   }
 }
