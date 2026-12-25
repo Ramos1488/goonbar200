@@ -18,6 +18,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'desktop.dart';
 import 'lyrics.dart';
 import 'now_playing.dart';
+import 'settings.dart';
 import 'package:path_provider/path_provider.dart';
 import 'tags.dart';
 import 'update.dart';
@@ -75,7 +76,7 @@ Future<void> main() async {
   if (Platform.isWindows) {
     JustAudioMediaKit.ensureInitialized();
     await Desktop.preInit();
-    await Discord.init(discordAppId);
+    await Discord.init(discordId);
   }
   runApp(const GoonBarApp());
 }
@@ -130,6 +131,7 @@ class _HomeState extends State<Home> {
   bool mini = false;
   int listenSec = 0, plays = 0;
   Timer? ticker;
+  bool nowOpen = false;
 
   @override
   void initState() {
@@ -148,6 +150,7 @@ class _HomeState extends State<Home> {
         meme = pick(memes);
       });
       _rpc();
+      if (i != null && i < queue.length) _fetchCover(queue[i]);
     });
     player.playerStateStream.listen((s) {
       if (s.playing != playing) {
@@ -269,26 +272,37 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _pickLyrics(String path) async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['lrc', 'txt']);
+    final r = await FilePicker.platform.pickFiles(type: FileType.any);
     final src = r?.files.single.path;
     if (src == null || docsDir == null) return;
+    final ext = src.split('.').last.toLowerCase();
+    if (ext != 'lrc' && ext != 'txt') {
+      _toast('Pick a .lrc file (synced lyrics) 🎤');
+      return;
+    }
+    await Directory('$docsDir/lyrics').create(recursive: true);
     final dst = '$docsDir/lyrics/${path.hashCode.toRadixString(36)}.lrc';
-    await File(dst).create(recursive: true);
     await File(src).copy(dst);
     meta[path] = {...?meta[path], 'lrc': dst};
     dropLyricsCache(path);
     await _save();
-    _toast('Lyrics attached 🎤');
+    metaTick.value++;
+    _toast(lyricsFor(path).isEmpty ? 'No [mm:ss] timestamps found in that file 🗿' : 'Lyrics attached 🎤');
   }
 
-  void _openNow() => Navigator.of(context).push(PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 450),
-        pageBuilder: (_, __, ___) => NowPlaying(player: player, queue: () => queue, onCast: () => _castTo(queue[idx])),
-        transitionsBuilder: (_, a, __, child) => SlideTransition(
-          position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
-          child: child,
-        ),
-      ));
+  void _openNow() {
+    nowOpen = true;
+    Navigator.of(context)
+        .push(PageRouteBuilder<void>(
+          transitionDuration: const Duration(milliseconds: 450),
+          pageBuilder: (_, __, ___) => NowPlaying(player: player, queue: () => queue, onCast: () => _castTo(queue[idx])),
+          transitionsBuilder: (_, a, __, child) => SlideTransition(
+            position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+            child: child,
+          ),
+        ))
+        .then((_) => nowOpen = false);
+  }
 
   Future<void> _toggleRx() async {
     rx = !rx;
@@ -345,6 +359,7 @@ class _HomeState extends State<Home> {
     m['title'] = t.text.trim();
     if (m['title']!.isEmpty) m.remove('title');
     setState(() => meta[path] = m);
+    metaTick.value++;
     await _save();
   }
 
@@ -367,9 +382,22 @@ class _HomeState extends State<Home> {
         {
           final items = (c['items'] as List).cast<Map>();
           for (final it in items) {
-            meta[it['url'] as String] = {'title': '${it['title']}', 'artist': '${it['artist']}'};
+            final u = it['url'] as String;
+            final m = <String, String>{'title': '${it['title']}', 'artist': '${it['artist']}'};
+            final lrc = it['lrc'] as String?;
+            if (lrc != null && docsDir != null) {
+              final f = File('$docsDir/lyrics/${u.hashCode.toRadixString(36)}.lrc');
+              await f.create(recursive: true);
+              await f.writeAsString(lrc);
+              m['lrc'] = f.path;
+              dropLyricsCache(u);
+            }
+            if (it['cover'] != null) m['coverUrl'] = it['cover'] as String;
+            meta[u] = m;
           }
           await _play([for (final it in items) it['url'] as String], (c['index'] as int?) ?? 0);
+          metaTick.value++;
+          if (rx && !nowOpen && mounted) _openNow();
           if (c['loop'] != null) player.setLoopMode(LoopMode.values[c['loop'] as int]);
           if (c['shuffle'] != null) player.setShuffleModeEnabled(c['shuffle'] == true);
           final p0 = (c['pos'] as int?) ?? 0;
@@ -424,91 +452,38 @@ class _HomeState extends State<Home> {
     };
   }
 
-  void _look() => showModalBottomSheet(
-        context: context,
-        backgroundColor: bar,
-        showDragHandle: true,
-        builder: (_) => ListenableBuilder(
-          listenable: Listenable.merge([accentN, bgN, playerN, eqN, spinN]),
-          builder: (_, __) => Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Accent color', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
-              Wrap(spacing: 12, runSpacing: 12, children: [
-                for (final c in accents)
-                  InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () {
-                      accentN.value = Color(c);
-                      saveLook();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: Color(c),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: accent.toARGB32() == c ? Colors.white : Colors.transparent, width: 3),
-                      ),
-                    ),
-                  ),
-              ]),
-              const SizedBox(height: 20),
-              const Text('Background', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                for (var i = 0; i < bgs.length; i++)
-                  ChoiceChip(
-                    label: Text(bgs[i].$1),
-                    selected: bgN.value == i,
-                    onSelected: (_) {
-                      bgN.value = i;
-                      saveLook();
-                    },
-                  ),
-              ]),
-              const SizedBox(height: 20),
-              const Text('Player style', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                for (final e in ['Vinyl', 'Card'].indexed)
-                  ChoiceChip(
-                    label: Text(e.$2),
-                    selected: playerN.value == e.$1,
-                    onSelected: (_) {
-                      playerN.value = e.$1;
-                      saveLook();
-                    },
-                  ),
-              ]),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Equalizer bars'),
-                value: eqN.value,
-                onChanged: (v) {
-                  eqN.value = v;
-                  saveLook();
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Spinning cover'),
-                value: spinN.value,
-                onChanged: (v) {
-                  spinN.value = v;
-                  saveLook();
-                },
-              ),
-              const Text('Version $appVersion', style: TextStyle(color: Colors.white38, fontSize: 12)),
-              const SizedBox(height: 8),
-              Text('Listened ${fmt(Duration(seconds: listenSec))} · $plays tracks · ${verdict(listenSec)}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-              TextButton.icon(onPressed: () => checkUpdate(context, manual: true), icon: const Icon(Icons.system_update_alt_rounded), label: const Text('Check for updates')),
-            ]),
-          ),
+  void _settings() => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => SettingsPage(
+          isRx: () => rx,
+          rxIp: () => rxIp,
+          onRx: _toggleRx,
+          onRescan: () async {
+            for (final f in List.of(library)) {
+              await readTags(f);
+            }
+            await _save();
+            if (mounted) setState(() {});
+          },
+          sec: () => listenSec,
+          plays: () => plays,
         ),
-      );
+      ));
+
+  Future<void> _fetchCover(String u) async {
+    final cu = meta[u]?['coverUrl'];
+    if (cu == null || meta[u]?['cover'] != null || docsDir == null) return;
+    try {
+      final f = File('$docsDir/covers/${u.hashCode.toRadixString(36)}.jpg');
+      await f.create(recursive: true);
+      final d = HttpClient();
+      final rs = await (await d.getUrl(Uri.parse(cu))).close();
+      await rs.pipe(f.openWrite());
+      d.close();
+      meta[u] = {...?meta[u], 'cover': f.path};
+      metaTick.value++;
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
 
   void _toast(String text) {
     ScaffoldMessenger.of(context)
@@ -616,10 +591,9 @@ class _HomeState extends State<Home> {
             const Text('GoonBar', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
             Text('200', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: accent)),
             const Spacer(),
-            IconButton(onPressed: _toggleRx, tooltip: 'Receiver mode (TV / PC)', icon: Icon(Icons.cast_connected_rounded, color: rx ? accent : Colors.white54)),
-            IconButton(onPressed: _look, tooltip: 'Appearance', icon: const Icon(Icons.palette_outlined)),
             IconButton(onPressed: () => _castTo(''), tooltip: 'Devices', icon: const Icon(Icons.speaker_group_rounded)),
             if (Platform.isWindows) IconButton(onPressed: _toggleMini, tooltip: 'Mini player', icon: const Icon(Icons.picture_in_picture_alt_rounded)),
+            IconButton(onPressed: _settings, tooltip: 'Settings', icon: const Icon(Icons.settings_rounded)),
             IconButton(
               onPressed: tab == 1 ? _newPlaylist : _addMusic,
               icon: Icon(tab == 1 ? Icons.playlist_add_rounded : Icons.add_rounded),
