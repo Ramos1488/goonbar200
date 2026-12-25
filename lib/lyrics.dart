@@ -10,18 +10,33 @@ final _cache = <String, List<(Duration, String)>>{};
 
 void dropLyricsCache(String path) => _cache.remove(path);
 
+/// Attached lyrics file, or a sibling `song.lrc` next to the audio file.
+String? lyricsFile(String path) {
+  try {
+    final f = meta[path]?['lrc'];
+    if (f != null && File(f).existsSync()) return f;
+    if (path.startsWith('http')) return null;
+    final guess = path.replaceFirst(RegExp(r'\.[^.\\/]+$'), '.lrc');
+    return File(guess).existsSync() ? guess : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+String? lyricsRaw(String path) {
+  final f = lyricsFile(path);
+  return f == null ? null : utf8.decode(File(f).readAsBytesSync(), allowMalformed: true);
+}
+
 List<(Duration, String)> lyricsFor(String path) => _cache.putIfAbsent(path, () {
-      var f = meta[path]?['lrc'];
-      final guess = path.replaceFirst(RegExp(r'\.[^.\\/]+$'), '.lrc');
-      if (f == null && File(guess).existsSync()) f = guess;
-      if (f == null || !File(f).existsSync()) return [];
+      final text = lyricsRaw(path);
+      if (text == null) return [];
       final out = <(Duration, String)>[];
       final re = RegExp(r'\[(\d+):(\d+)(?:[.:](\d+))?\]');
-      final text = utf8.decode(File(f).readAsBytesSync(), allowMalformed: true);
-      for (final line in const LineSplitter().convert(text)) {
+      for (final line in const LineSplitter().convert(text.replaceAll('\uFEFF', ''))) {
         final ms = re.allMatches(line).toList();
         if (ms.isEmpty) continue;
-        final t = line.replaceAll(re, '').trim();
+        final t = line.replaceAll(re, '').replaceAll(RegExp(r'<[^>]*>'), '').trim();
         for (final m in ms) {
           final frac = (m[3] ?? '0').padRight(3, '0').substring(0, 3);
           out.add((Duration(minutes: int.parse(m[1]!), seconds: int.parse(m[2]!), milliseconds: int.parse(frac)), t));
