@@ -19,6 +19,7 @@ import 'desktop.dart';
 import 'lyrics.dart';
 import 'now_playing.dart';
 import 'settings.dart';
+import 'soundcloud.dart';
 import 'package:path_provider/path_provider.dart';
 import 'tags.dart';
 import 'update.dart';
@@ -452,6 +453,38 @@ class _HomeState extends State<Home> {
     };
   }
 
+  void _scOpen() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SoundCloudPage(onPlay: _scPlay, onSave: _scSave)));
+
+  Future<void> _scPlay(ScTrack t) async {
+    try {
+      final url = await SC.streamUrl(t.id);
+      meta[url] = {'title': t.title, 'artist': t.artist, if (t.art != null) 'coverUrl': t.art!};
+      await _play([url], 0);
+      metaTick.value++;
+      _fetchCover(url);
+    } catch (e) {
+      _toast('$e');
+    }
+  }
+
+  Future<bool> _scSave(ScTrack t) async {
+    try {
+      final path = await SC.download(t);
+      final m = <String, String>{'title': t.title, 'artist': t.artist};
+      final art = await SC.saveArt(t);
+      if (art != null) m['cover'] = art;
+      meta[path] = m;
+      if (!library.contains(path)) library.add(path);
+      await _save();
+      if (mounted) setState(() {});
+      _toast('Saved for offline ✓ ${pick(memes)}');
+      return true;
+    } catch (e) {
+      _toast('$e');
+      return false;
+    }
+  }
+
   void _settings() => Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => SettingsPage(
           isRx: () => rx,
@@ -593,6 +626,7 @@ class _HomeState extends State<Home> {
             const Spacer(),
             IconButton(onPressed: () => _castTo(''), tooltip: 'Devices', icon: const Icon(Icons.speaker_group_rounded)),
             if (Platform.isWindows) IconButton(onPressed: _toggleMini, tooltip: 'Mini player', icon: const Icon(Icons.picture_in_picture_alt_rounded)),
+            IconButton(onPressed: _scOpen, tooltip: 'SoundCloud', icon: const Icon(Icons.cloud_queue_rounded)),
             IconButton(onPressed: _settings, tooltip: 'Settings', icon: const Icon(Icons.settings_rounded)),
             IconButton(
               onPressed: tab == 1 ? _newPlaylist : _addMusic,
