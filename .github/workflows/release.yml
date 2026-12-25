@@ -2,12 +2,16 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version (x.y.z)
+        default: '1.1.0'
 
 permissions:
   contents: write
 
 env:
-  VERSION: 1.0.${{ github.run_number }}
+  VERSION: ${{ inputs.version || '1.1.0' }}
 
 jobs:
   android:
@@ -129,4 +133,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --target main --title "GoonBar200 $VERSION" --notes "GoonBar200 $VERSION. Android APK and Windows zip. Install the APK over the previous version, no uninstall needed."
+        run: gh release create "v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --target main --title "GoonBar200 $VERSION" --notes "GoonBar200 $VERSION - SoundCloud search with streaming and offline saving, settings page, synced lyrics sent to receivers, Discord fixes, tags and covers from files, search and favorites, sleep timer and equalizer. Install the APK over the previous version, no uninstall needed."
