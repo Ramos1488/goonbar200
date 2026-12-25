@@ -27,6 +27,8 @@ String verdict(int s) => s < 600
                 ? 'Ear-gasm enjoyer 🔥'
                 : 'Final Boss of Music 👑';
 
+String discordId = '';
+final metaTick = ValueNotifier<int>(0);
 final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
 
 Color get accent => accentN.value;
@@ -46,6 +48,7 @@ Future<void> loadLook() async {
   accentN.value = Color(sp.getInt('accent') ?? 0xFFB4FF3C);
   bgN.value = (sp.getInt('bg') ?? 0).clamp(0, bgs.length - 1);
   playerN.value = sp.getInt('ps') ?? 0;
+  discordId = sp.getString('discordId') ?? '';
   eqN.value = sp.getBool('eq') ?? true;
   spinN.value = sp.getBool('spin') ?? true;
 }
@@ -55,6 +58,7 @@ Future<void> saveLook() async {
   await sp.setInt('accent', accent.toARGB32());
   await sp.setInt('bg', bgN.value);
   await sp.setInt('ps', playerN.value);
+  await sp.setString('discordId', discordId);
   await sp.setBool('eq', eqN.value);
   await sp.setBool('spin', spinN.value);
 }
