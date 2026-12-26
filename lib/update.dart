@@ -57,9 +57,21 @@ Future<void> checkUpdate(BuildContext context, {bool manual = false}) async {
       d.close();
       await OpenFilex.open(f.path, type: 'application/vnd.android.package-archive');
     } else {
-      await Process.run('cmd', ['/c', 'start', '', url]);
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Downloading update… the app will restart')));
+      final exe = Platform.resolvedExecutable;
+      final dir = File(exe).parent.path;
+      final zip = '${Directory.systemTemp.path}\\GoonBar200-update.zip';
+      final d = HttpClient();
+      final rs = await (await d.getUrl(Uri.parse(url))).close();
+      await rs.pipe(File(zip).openWrite());
+      d.close();
+      final bat = File('${Directory.systemTemp.path}\\goonbar-update.bat');
+      await bat.writeAsString('@echo off\r\ntimeout /t 2 /nobreak >nul\r\npowershell -NoProfile -Command "Expand-Archive -Force \'$zip\' \'$dir\'"\r\nstart "" "$exe"\r\n');
+      await Process.start('cmd', ['/c', bat.path], mode: ProcessStartMode.detached);
+      exit(0);
     }
-  } catch (_) {
+  } catch (e) {
+    dlog('update: $e');
     say('Could not check for updates');
   }
 }
