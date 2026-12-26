@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,26 @@ String verdict(int s) => s < 600
                 ? 'Ear-gasm enjoyer 🔥'
                 : 'Final Boss of Music 👑';
 
+double userVol = 1.0;
+Map<String, String> kv = {};
+List<String> watched = [];
+Map<String, int> artistPlays = {};
+final glassN = ValueNotifier<bool>(false);
+final fpsN = ValueNotifier<bool>(false);
+final slowN = ValueNotifier<double>(1);
+final textN = ValueNotifier<double>(1);
+final filterN = ValueNotifier<int>(0);
+final mirrorN = ValueNotifier<bool>(false);
+final devN = ValueNotifier<bool>(false);
+final rainbowN = ValueNotifier<bool>(false);
+final autoLyN = ValueNotifier<bool>(true);
+final fadeN = ValueNotifier<int>(0);
+final logs = <String>[];
+void dlog(String s) {
+  logs.add('${DateTime.now().toIso8601String().substring(11, 19)}  $s');
+  if (logs.length > 300) logs.removeAt(0);
+}
+
 String discordId = '';
 String scId = '', scSecret = '';
 final metaTick = ValueNotifier<int>(0);
@@ -52,6 +73,18 @@ Future<void> loadLook() async {
   discordId = sp.getString('discordId') ?? '';
   scId = sp.getString('scId') ?? '';
   scSecret = sp.getString('scSecret') ?? '';
+  kv = Map<String, String>.from(jsonDecode(sp.getString('kv') ?? '{}'));
+  watched = List<String>.from(jsonDecode(sp.getString('folders') ?? '[]'));
+  artistPlays = Map<String, int>.from(jsonDecode(sp.getString('topArtists') ?? '{}'));
+  glassN.value = sp.getBool('glass') ?? false;
+  fpsN.value = sp.getBool('fps') ?? false;
+  slowN.value = sp.getDouble('slow') ?? 1;
+  textN.value = sp.getDouble('textScale') ?? 1;
+  filterN.value = sp.getInt('filter') ?? 0;
+  mirrorN.value = sp.getBool('mirror') ?? false;
+  devN.value = sp.getBool('dev') ?? false;
+  autoLyN.value = sp.getBool('autoLy') ?? true;
+  fadeN.value = sp.getInt('fade') ?? 0;
   eqN.value = sp.getBool('eq') ?? true;
   spinN.value = sp.getBool('spin') ?? true;
 }
@@ -64,6 +97,17 @@ Future<void> saveLook() async {
   await sp.setString('discordId', discordId);
   await sp.setString('scId', scId);
   await sp.setString('scSecret', scSecret);
+  await sp.setString('kv', jsonEncode(kv));
+  await sp.setString('folders', jsonEncode(watched));
+  await sp.setBool('glass', glassN.value);
+  await sp.setBool('fps', fpsN.value);
+  await sp.setDouble('slow', slowN.value);
+  await sp.setDouble('textScale', textN.value);
+  await sp.setInt('filter', filterN.value);
+  await sp.setBool('mirror', mirrorN.value);
+  await sp.setBool('dev', devN.value);
+  await sp.setBool('autoLy', autoLyN.value);
+  await sp.setInt('fade', fadeN.value);
   await sp.setBool('eq', eqN.value);
   await sp.setBool('spin', spinN.value);
 }
