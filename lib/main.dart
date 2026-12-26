@@ -19,7 +19,13 @@ import 'desktop.dart';
 import 'lyrics.dart';
 import 'now_playing.dart';
 import 'settings.dart';
+import 'dart:ui' show ImageFilter;
+import 'debug.dart';
+import 'lastfm.dart';
+import 'lrclib.dart';
+import 'queue_page.dart';
 import 'soundcloud.dart';
+import 'tools.dart';
 import 'package:path_provider/path_provider.dart';
 import 'tags.dart';
 import 'update.dart';
@@ -65,6 +71,10 @@ final rnd = Random();
 String pick(List<String> l) => l[rnd.nextInt(l.length)];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (d) {
+    dlog('ERROR ${d.exceptionAsString()}');
+    FlutterError.presentError(d);
+  };
   await loadLook();
   docsDir = (await getApplicationSupportDirectory()).path;
   if (Platform.isAndroid) {
@@ -87,10 +97,12 @@ class GoonBarApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([accentN, bgN]),
+        listenable: Listenable.merge([accentN, bgN, glassN, fpsN]),
         builder: (_, __) => MaterialApp(
         title: 'GoonBar200',
         debugShowCheckedModeBanner: false,
+        showPerformanceOverlay: fpsN.value,
+        builder: appBuilder,
         theme: ThemeData(
           useMaterial3: true,
           brightness: Brightness.dark,
@@ -133,13 +145,19 @@ class _HomeState extends State<Home> {
   int listenSec = 0, plays = 0;
   Timer? ticker;
   bool nowOpen = false;
+  ConcatenatingAudioSource? concat;
+  bool scrobbled = false;
+  double lastVol = 1;
 
   @override
   void initState() {
     super.initState();
     _load();
     _startTickers();
-    player.positionStream.listen((d) => setState(() => pos = d));
+    player.positionStream.listen((d) {
+      setState(() => pos = d);
+      _tick(d);
+    });
     player.durationStream.listen((d) {
       setState(() => dur = d ?? Duration.zero);
       if (playing) _rpc();
@@ -152,6 +170,7 @@ class _HomeState extends State<Home> {
       });
       _rpc();
       if (i != null && i < queue.length) _fetchCover(queue[i]);
+      if (i != null && i < queue.length) _onTrackStart(queue[i]);
     });
     player.playerStateStream.listen((s) {
       if (s.playing != playing) {
@@ -221,6 +240,7 @@ class _HomeState extends State<Home> {
       final sp = await SharedPreferences.getInstance();
       await sp.setInt('sec', listenSec);
       await sp.setInt('plays', plays);
+      await sp.setString('topArtists', jsonEncode(artistPlays));
     });
     Timer.periodic(const Duration(seconds: 4), (_) {
       for (final ip in syncPeers) {
@@ -230,6 +250,11 @@ class _HomeState extends State<Home> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) checkUpdate(context);
     });
+    for (final d in List.of(watched)) {
+      _addScanned(d).then((n) {
+        if (n > 0) _toast('+$n new tracks found 🎶');
+      });
+    }
     if (Platform.isWindows) {
       Desktop.init(toggle: () => playing ? player.pause() : player.play(), next: player.seekToNext, prev: player.seekToPrevious);
     }
@@ -264,6 +289,14 @@ class _HomeState extends State<Home> {
         _castTo(path);
       case 'lyrics':
         _pickLyrics(path);
+      case 'next':
+        _playNext(path);
+      case 'queue':
+        _addToQueue(path);
+      case 'lrc':
+        fetchLyrics(path).then((ok) => _toast(ok ? 'Lyrics found 🎤' : 'No synced lyrics found 🗿'));
+      case 'tg':
+        sendToTelegram(path).then(_toast);
       case 'fav':
         setState(() => fav.contains(path) ? fav.remove(path) : fav.add(path));
         _save();
@@ -296,7 +329,7 @@ class _HomeState extends State<Home> {
     Navigator.of(context)
         .push(PageRouteBuilder<void>(
           transitionDuration: const Duration(milliseconds: 450),
-          pageBuilder: (_, __, ___) => NowPlaying(player: player, queue: () => queue, onCast: () => _castTo(queue[idx])),
+          pageBuilder: (_, __, ___) => NowPlaying(player: player, queue: () => queue, onCast: () => _castTo(queue[idx]), onQueue: _openQueue),
           transitionsBuilder: (_, a, __, child) => SlideTransition(
             position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
             child: child,
@@ -411,7 +444,8 @@ class _HomeState extends State<Home> {
       case 'seek':
         player.seek(Duration(milliseconds: c['ms'] as int));
       case 'volume':
-        player.setVolume((c['v'] as num).toDouble());
+        userVol = (c['v'] as num).toDouble();
+        player.setVolume(userVol);
       case 'next':
         player.seekToNext();
       case 'prev':
@@ -444,7 +478,7 @@ class _HomeState extends State<Home> {
       'playing': player.playing,
       'pos': player.position.inMilliseconds,
       'dur': player.duration?.inMilliseconds ?? 0,
-      'vol': player.volume,
+      'vol': userVol,
       'idx': player.currentIndex ?? -1,
       'title': cur == null ? '' : title(cur),
       'artist': cur == null ? '' : artistOf(cur),
@@ -453,11 +487,180 @@ class _HomeState extends State<Home> {
     };
   }
 
-  void _scOpen() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SoundCloudPage(onPlay: _scPlay, onSave: _scSave)));
+  Widget _bg(Widget c) => glassN.value ? GlassBackdrop(child: c) : c;
+
+  void _vol(double v) {
+    if ((v - lastVol).abs() > .01) {
+      lastVol = v;
+      player.setVolume(v);
+    }
+  }
+
+  void _tick(Duration d) {
+    final f = fadeN.value, total = player.duration;
+    if (f > 0 && total != null && total.inSeconds > f * 3) {
+      final el = d.inMilliseconds / 1000, left = (total - d).inMilliseconds / 1000;
+      var k = 1.0;
+      if (el < f) k = el / f;
+      if (left < f) k = min(k, left / f);
+      _vol(userVol * k.clamp(0.0, 1.0).toDouble());
+    } else {
+      _vol(userVol);
+    }
+    if (!scrobbled && Lfm.ready && idx >= 0 && idx < queue.length && total != null && total.inSeconds > 30 && (d.inSeconds >= total.inSeconds / 2 || d.inSeconds >= 240)) {
+      scrobbled = true;
+      final f0 = queue[idx];
+      if (artistOf(f0).isNotEmpty) Lfm.scrobble(artistOf(f0), title(f0));
+    }
+  }
+
+  void _onTrackStart(String f) {
+    scrobbled = false;
+    final a = artistOf(f);
+    if (a.isNotEmpty) {
+      artistPlays[a] = (artistPlays[a] ?? 0) + 1;
+      Lfm.nowPlaying(a, title(f));
+    }
+    if (autoLyN.value && lyricsFile(f) == null) fetchLyrics(f, dur: player.duration);
+  }
+
+  Future<void> _importFolder() async {
+    if (!await ensureAudioPermission()) {
+      _toast('Allow access to audio files first 🗿');
+      return;
+    }
+    final dir = await FilePicker.platform.getDirectoryPath();
+    if (dir == null) return;
+    if (!watched.contains(dir)) watched.add(dir);
+    final n = await _addScanned(dir);
+    _toast(n > 0 ? 'Added $n tracks 🎶' : 'No new tracks in that folder');
+  }
+
+  Future<int> _addScanned(String dir) async {
+    final found = (await scanFolder(dir)).where((f) => !library.contains(f)).toList();
+    for (final f in found) {
+      await readTags(f);
+    }
+    if (mounted) setState(() => library.addAll(found));
+    await _save();
+    await saveLook();
+    return found.length;
+  }
+
+  Future<void> _importM3u() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.any);
+    final p0 = r?.files.single.path;
+    if (p0 == null) return;
+    final files = parseM3u(p0);
+    if (files.isEmpty) {
+      _toast('No playable files found in that playlist 🗿');
+      return;
+    }
+    final name = p0.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.m3u8?$', caseSensitive: false), '');
+    setState(() {
+      playlists[name] = files;
+      for (final f in files) {
+        if (!library.contains(f)) library.add(f);
+      }
+    });
+    await _save();
+    _toast('Imported "$name" (${files.length} tracks)');
+  }
+
+  Future<void> _exportM3u(String name, List<String> files) async => _toast(await saveText('$name.m3u', m3uText(files)));
+
+  Future<void> _backup() async => _toast(await saveText('goonbar200-backup.json', await backupJson()));
+
+  Future<void> _restore() async {
+    _toast(await restoreBackup());
+    await loadLook();
+    await _load();
+  }
+
+  Future<void> _totd() async {
+    if (library.isEmpty) {
+      _toast('Add some music first 🗿');
+      return;
+    }
+    final days = DateTime.now().difference(DateTime(2024)).inDays;
+    await _play([library[(days * 7919) % library.length]], 0);
+    _toast('Track of the day 🎲');
+  }
+
+  Future<void> _playNext(String path) async {
+    if (concat == null || queue.isEmpty) {
+      await _play([path], 0);
+      return;
+    }
+    final at = (player.currentIndex ?? -1) + 1;
+    await concat!.insert(at, _src(path));
+    queue.insert(at, path);
+    _toast('Playing next ⏭');
+  }
+
+  Future<void> _addToQueue(String path) async {
+    if (concat == null || queue.isEmpty) {
+      await _play([path], 0);
+      return;
+    }
+    await concat!.add(_src(path));
+    queue.add(path);
+    _toast('Added to queue ➕');
+  }
+
+  void _openQueue() => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => QueuePage(
+          queue: () => queue,
+          current: () => player.currentIndex ?? idx,
+          onMove: (a, b) async {
+            await concat?.move(a, b);
+            final x = queue.removeAt(a);
+            queue.insert(b, x);
+          },
+          onRemove: (i) async {
+            await concat?.removeAt(i);
+            queue.removeAt(i);
+          },
+          onJump: (i) async {
+            await player.seek(Duration.zero, index: i);
+            player.play();
+          },
+        ),
+      ));
+
+  void _scOpen() => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: bar,
+        showDragHandle: true,
+        builder: (_) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.cloud_queue_rounded),
+              title: const Text('SoundCloud'),
+              onTap: () {
+                Navigator.pop(context);
+                _openOnline(SC.search, 'Search SoundCloud');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.library_music_rounded),
+              title: const Text('Jamendo (free music)'),
+              onTap: () {
+                Navigator.pop(context);
+                _openOnline(Jamendo.search, 'Search Jamendo');
+              },
+            ),
+          ]),
+        ),
+      );
+
+  void _openOnline(Future<List<ScTrack>> Function(String) search, String hint) => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => SoundCloudPage(onPlay: _scPlay, onSave: _scSave, search: search, hint: hint)),
+      );
 
   Future<void> _scPlay(ScTrack t) async {
     try {
-      final url = await SC.streamUrl(t.id);
+      final url = t.streamDirect ?? await SC.streamUrl(t.id);
       meta[url] = {'title': t.title, 'artist': t.artist, if (t.art != null) 'coverUrl': t.art!};
       await _play([url], 0);
       metaTick.value++;
@@ -469,7 +672,7 @@ class _HomeState extends State<Home> {
 
   Future<bool> _scSave(ScTrack t) async {
     try {
-      final path = await SC.download(t);
+      final path = t.source == 'jamendo' ? await Jamendo.download(t) : await SC.download(t);
       final m = <String, String>{'title': t.title, 'artist': t.artist};
       final art = await SC.saveArt(t);
       if (art != null) m['cover'] = art;
@@ -499,6 +702,23 @@ class _HomeState extends State<Home> {
           },
           sec: () => listenSec,
           plays: () => plays,
+          lib: () => library.length,
+          actions: {
+            'folder': _importFolder,
+            'm3u': _importM3u,
+            'backup': _backup,
+            'restore': _restore,
+            'totd': _totd,
+            'resetStats': () async {
+              listenSec = 0;
+              plays = 0;
+              artistPlays = {};
+              final sp = await SharedPreferences.getInstance();
+              await sp.setInt('sec', 0);
+              await sp.setInt('plays', 0);
+              await sp.setString('topArtists', '{}');
+            },
+          },
         ),
       ));
 
@@ -555,7 +775,7 @@ class _HomeState extends State<Home> {
   Future<void> _play(List<String> list, int i) async {
     queue = List.of(list);
     await player.setAudioSource(
-      ConcatenatingAudioSource(children: [for (final f in queue) _src(f)]),
+      (concat = ConcatenatingAudioSource(children: [for (final f in queue) _src(f)])),
       initialIndex: i,
     );
     player.play();
@@ -606,14 +826,14 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
+      body: _bg(SafeArea(
         child: Column(children: [
           if (!mini) _header(),
           if (mini) Align(alignment: Alignment.topRight, child: IconButton(onPressed: _toggleMini, icon: const Icon(Icons.open_in_full_rounded))),
           if (!mini) Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 1 ? _playlistsView() : _libraryView()))),
           _playerBar(),
         ]),
-      ),
+      )),
     );
   }
 
@@ -734,7 +954,11 @@ class _HomeState extends State<Home> {
           const PopupMenuItem(value: 'pl', child: Text('Add to playlist')),
           const PopupMenuItem(value: 'info', child: Text('Artist & cover')),
           PopupMenuItem(value: 'fav', child: Text(fav.contains(path) ? 'Remove from favorites' : 'Add to favorites')),
+          const PopupMenuItem(value: 'next', child: Text('Play next')),
+          const PopupMenuItem(value: 'queue', child: Text('Add to queue')),
           const PopupMenuItem(value: 'lyrics', child: Text('Attach lyrics (.lrc)')),
+          const PopupMenuItem(value: 'lrc', child: Text('Find lyrics online')),
+          const PopupMenuItem(value: 'tg', child: Text('Send to Telegram')),
           const PopupMenuItem(value: 'cast', child: Text('Devices')),
           if (onRemove != null) const PopupMenuItem(value: 'rm', child: Text('Remove')),
         ],
@@ -769,20 +993,29 @@ class _HomeState extends State<Home> {
               },
               child: const Text('Delete playlist'),
             ),
+            TextButton(onPressed: () => _exportM3u(e.key, e.value), child: const Text('Export .m3u')),
           ],
         ),
     ]);
   }
 
-  Widget _playerBar() {
+  Widget _playerBar() => glassN.value
+      ? ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24), child: _playerBar0()),
+        )
+      : _playerBar0();
+
+  Widget _playerBar0() {
     final has = idx >= 0 && idx < queue.length;
     final max = dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
     final val = pos.inMilliseconds.clamp(0, max.toInt()).toDouble();
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       decoration: BoxDecoration(
-        color: bar,
+        color: glassN.value ? Colors.white.withValues(alpha: .08) : bar,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: glassN.value ? Border(top: BorderSide(color: Colors.white.withValues(alpha: .25))) : null,
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextButton(
