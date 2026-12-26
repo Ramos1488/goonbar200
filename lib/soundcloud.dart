@@ -8,9 +8,10 @@ import 'common.dart';
 class ScTrack {
   final int id, ms;
   final String title, artist;
-  final String? art, downloadUrl;
+  final String? art, downloadUrl, streamDirect;
+  final String source;
   final bool downloadable;
-  ScTrack({required this.id, required this.ms, required this.title, required this.artist, this.art, this.downloadUrl, required this.downloadable});
+  ScTrack({required this.id, required this.ms, required this.title, required this.artist, this.art, this.downloadUrl, this.streamDirect, this.source = 'sc', required this.downloadable});
 
   factory ScTrack.fromJson(Map j) => ScTrack(
         id: (j['id'] as num).toInt(),
@@ -127,10 +128,59 @@ class SC {
   }
 }
 
+/// Jamendo: free music under open licences, downloads allowed where the artist permits.
+class Jamendo {
+  static Future<List<ScTrack>> search(String q) async {
+    final id = kv['jmId'] ?? '';
+    if (id.isEmpty) throw 'Add your Jamendo Client ID in Settings.';
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final rs = await (await c.getUrl(Uri.parse('https://api.jamendo.com/v3.0/tracks/?client_id=$id&format=json&limit=25&audiodlformat=mp32&search=${Uri.encodeQueryComponent(q)}'))).close();
+      final j = jsonDecode(await utf8.decodeStream(rs)) as Map;
+      final res = (j['results'] as List?) ?? [];
+      final h = j['headers'] as Map?;
+      if (rs.statusCode != 200 || h?['status'] == 'failed') throw 'Jamendo: ${h?['error_message'] ?? rs.statusCode}';
+      return [
+        for (final e in res.cast<Map>())
+          ScTrack(
+            id: int.parse('${e['id']}'),
+            ms: ((e['duration'] as num?)?.toInt() ?? 0) * 1000,
+            title: '${e['name']}',
+            artist: '${e['artist_name']}',
+            art: e['image'] as String?,
+            streamDirect: e['audio'] as String?,
+            downloadUrl: e['audiodownload'] as String?,
+            downloadable: e['audiodownload_allowed'] == true,
+            source: 'jamendo',
+          )
+      ];
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  static Future<String> download(ScTrack t) async {
+    if (!t.downloadable || t.downloadUrl == null) throw 'Downloads are not allowed for this track';
+    final c = HttpClient();
+    try {
+      final rs = await (await c.getUrl(Uri.parse(t.downloadUrl!))).close();
+      if (rs.statusCode != 200) throw 'Download failed (${rs.statusCode})';
+      final f = File('$docsDir/offline/jm_${t.id}.mp3');
+      await f.create(recursive: true);
+      await rs.pipe(f.openWrite());
+      return f.path;
+    } finally {
+      c.close();
+    }
+  }
+}
+
 class SoundCloudPage extends StatefulWidget {
   final Future<void> Function(ScTrack) onPlay;
   final Future<bool> Function(ScTrack) onSave;
-  const SoundCloudPage({super.key, required this.onPlay, required this.onSave});
+  final Future<List<ScTrack>> Function(String) search;
+  final String hint;
+  const SoundCloudPage({super.key, required this.onPlay, required this.onSave, required this.search, required this.hint});
 
   @override
   State<SoundCloudPage> createState() => _SoundCloudPageState();
@@ -150,7 +200,7 @@ class _SoundCloudPageState extends State<SoundCloudPage> {
       error = null;
     });
     try {
-      final r = await SC.search(q.trim());
+      final r = await widget.search(q.trim());
       if (mounted) setState(() => results = r);
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -168,7 +218,7 @@ class _SoundCloudPageState extends State<SoundCloudPage> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           onSubmitted: _search,
-          decoration: const InputDecoration(hintText: 'Search SoundCloud', border: InputBorder.none),
+          decoration: const InputDecoration(hintText: widget.hint, border: InputBorder.none),
         ),
         actions: [IconButton(onPressed: () => _search(c.text), icon: const Icon(Icons.search_rounded))],
       ),
