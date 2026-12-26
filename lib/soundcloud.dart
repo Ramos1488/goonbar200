@@ -218,7 +218,7 @@ class _SoundCloudPageState extends State<SoundCloudPage> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           onSubmitted: _search,
-          decoration: const InputDecoration(hintText: widget.hint, border: InputBorder.none),
+          decoration: InputDecoration(hintText: widget.hint, border: InputBorder.none),
         ),
         actions: [IconButton(onPressed: () => _search(c.text), icon: const Icon(Icons.search_rounded))],
       ),
