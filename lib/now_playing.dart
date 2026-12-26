@@ -32,8 +32,8 @@ Widget repeatBtn(AudioPlayer p) => StreamBuilder<LoopMode>(
 class NowPlaying extends StatefulWidget {
   final AudioPlayer player;
   final List<String> Function() queue;
-  final VoidCallback onCast;
-  const NowPlaying({super.key, required this.player, required this.queue, required this.onCast});
+  final VoidCallback onCast, onQueue;
+  const NowPlaying({super.key, required this.player, required this.queue, required this.onCast, required this.onQueue});
 
   @override
   State<NowPlaying> createState() => _NowPlayingState();
@@ -68,7 +68,17 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
     );
     if (m == null) return;
     sleepTimer?.cancel();
-    if (m > 0) sleepTimer = Timer(Duration(minutes: m), () => widget.player.pause());
+    if (m > 0) {
+      sleepTimer = Timer(Duration(minutes: m), () async {
+        final p = widget.player;
+        for (var i = 10; i > 0; i--) {
+          await p.setVolume(userVol * i / 10);
+          await Future.delayed(const Duration(milliseconds: 800));
+        }
+        await p.pause();
+        await p.setVolume(userVol);
+      });
+    }
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m == 0 ? 'Sleep timer off' : 'Music stops in $m min. Sleep well, sigma 😴')));
   }
 
@@ -104,7 +114,14 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
             Row(children: [
               IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
               const Spacer(),
-              IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
+              PopupMenuButton<double>(
+                    icon: const Icon(Icons.speed_rounded),
+                    tooltip: 'Speed',
+                    onSelected: widget.player.setSpeed,
+                    itemBuilder: (_) => [for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: v, child: Text('${v}x'))],
+                  ),
+                  IconButton(icon: const Icon(Icons.queue_music_rounded), onPressed: widget.onQueue),
+                  IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
                   IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
                   IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
             ]),
@@ -212,6 +229,13 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                 Row(children: [
                   IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
                   const Spacer(),
+                  PopupMenuButton<double>(
+                    icon: const Icon(Icons.speed_rounded),
+                    tooltip: 'Speed',
+                    onSelected: widget.player.setSpeed,
+                    itemBuilder: (_) => [for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: v, child: Text('${v}x'))],
+                  ),
+                  IconButton(icon: const Icon(Icons.queue_music_rounded), onPressed: widget.onQueue),
                   IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
                   IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
                   IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
