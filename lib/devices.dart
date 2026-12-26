@@ -87,7 +87,8 @@ class _DevicesSheetState extends State<DevicesSheet> {
           st = s;
         });
       }
-    } catch (_) {
+    } catch (e) {
+      dlog('cast $ip: $e');
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not reach that device 🗿')));
     }
   }
@@ -128,7 +129,7 @@ class _DevicesSheetState extends State<DevicesSheet> {
   @override
   Widget build(BuildContext context) {
     final pl = widget.player, t = castTarget, remote = t != null;
-    final vol = remote ? ((st['vol'] as num?)?.toDouble() ?? 1.0) : pl.volume;
+    final vol = remote ? ((st['vol'] as num?)?.toDouble() ?? 1.0) : userVol;
     final dur = (st['dur'] as int?) ?? 0, pos = (st['pos'] as int?) ?? 0;
     final on = st['playing'] == true, shuf = st['shuffle'] == true, loop = (st['loop'] as int?) ?? 0;
     return SafeArea(
@@ -208,6 +209,7 @@ class _DevicesSheetState extends State<DevicesSheet> {
                   if (remote) {
                     setState(() => st = {...st, 'vol': v});
                   } else {
+                    userVol = v;
                     pl.setVolume(v);
                     setState(() {});
                   }
