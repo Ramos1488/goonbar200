@@ -25,6 +25,10 @@ import 'lastfm.dart';
 import 'lrclib.dart';
 import 'queue_page.dart';
 import 'soundcloud.dart';
+import 'online_meta.dart';
+import 'palette.dart';
+import 'rules.dart';
+import 'tg_remote.dart';
 import 'tools.dart';
 import 'package:path_provider/path_provider.dart';
 import 'tags.dart';
@@ -111,6 +115,17 @@ class GoonBarApp extends StatelessWidget {
             seedColor: accent,
             brightness: Brightness.dark,
           ).copyWith(primary: accent, surface: bg),
+          chipTheme: glassN.value
+              ? ChipThemeData(
+                  backgroundColor: Colors.white.withValues(alpha: .08),
+                  selectedColor: accent.withValues(alpha: .28),
+                  side: BorderSide(color: Colors.white.withValues(alpha: .25)),
+                  shape: const StadiumBorder(),
+                )
+              : null,
+          popupMenuTheme: glassN.value
+              ? PopupMenuThemeData(color: bar, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Colors.white.withValues(alpha: .2))))
+              : null,
           sliderTheme: const SliderThemeData(
             trackHeight: 3,
             thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
@@ -153,6 +168,7 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     _load();
+    gPlayer = player;
     _startTickers();
     player.positionStream.listen((d) {
       setState(() => pos = d);
@@ -241,6 +257,7 @@ class _HomeState extends State<Home> {
       await sp.setInt('sec', listenSec);
       await sp.setInt('plays', plays);
       await sp.setString('topArtists', jsonEncode(artistPlays));
+      await sp.setString('pc', jsonEncode(playCount));
     });
     Timer.periodic(const Duration(seconds: 4), (_) {
       for (final ip in syncPeers) {
@@ -250,6 +267,7 @@ class _HomeState extends State<Home> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) checkUpdate(context);
     });
+    if (kv['tgRemote'] == '1') TgRemote.start(_tgCmd);
     for (final d in List.of(watched)) {
       _addScanned(d).then((n) {
         if (n > 0) _toast('+$n new tracks found 🎶');
@@ -289,6 +307,8 @@ class _HomeState extends State<Home> {
         _castTo(path);
       case 'lyrics':
         _pickLyrics(path);
+      case 'meta':
+        fetchOnlineMeta(path).then((ok) => _toast(ok ? 'Updated from MusicBrainz 🖼' : 'Nothing found online 🗿'));
       case 'next':
         _playNext(path);
       case 'queue':
@@ -411,6 +431,11 @@ class _HomeState extends State<Home> {
   }
 
   Future<Map<String, dynamic>> _onCmd(Map<String, dynamic> c) async {
+    if (c['cmd'] == 'library') {
+      return {
+        'items': [for (var i = 0; i < library.length && i < 800; i++) {'i': i, 't': title(library[i]), 'a': artistOf(library[i])}]
+      };
+    }
     switch (c['cmd']) {
       case 'play':
         {
@@ -436,6 +461,11 @@ class _HomeState extends State<Home> {
           if (c['shuffle'] != null) player.setShuffleModeEnabled(c['shuffle'] == true);
           final p0 = (c['pos'] as int?) ?? 0;
           if (p0 > 0) player.seek(Duration(milliseconds: p0));
+        }
+      case 'enqueue':
+        {
+          final i = c['i'] as int;
+          if (i >= 0 && i < library.length) await _addToQueue(library[i]);
         }
       case 'pause':
         player.pause();
@@ -487,6 +517,83 @@ class _HomeState extends State<Home> {
     };
   }
 
+  Future<void> _dyn(String f) async {
+    if (kv['dynAccent'] != '1') return;
+    final c = meta[f]?['cover'];
+    if (c == null) return;
+    final col = await coverColor(c);
+    if (col != null) accentN.value = col;
+  }
+
+  Widget _smartView() {
+    final recent = library.reversed.take(30).toList();
+    final most = (library.where((f) => (playCount[f] ?? 0) > 0).toList()..sort((a, b) => playCount[b]!.compareTo(playCount[a]!))).take(30).toList();
+    final fresh = library.where((f) => (playCount[f] ?? 0) == 0).take(60).toList();
+    Widget group(String name, IconData ic, List<String> l) => ExpansionTile(
+          leading: Icon(ic),
+          title: Text(name),
+          subtitle: Text('${l.length} tracks', style: const TextStyle(color: Colors.white38)),
+          children: [for (var i = 0; i < l.length; i++) _trackTile(l[i], () => _play(l, i))],
+        );
+    return ListView(children: [
+      group('Recently added', Icons.fiber_new_rounded, recent),
+      group('Most played', Icons.local_fire_department_rounded, most),
+      group('Never played', Icons.new_releases_rounded, fresh),
+      group('Favorites', Icons.favorite_rounded, library.where(fav.contains).toList()),
+    ]);
+  }
+
+  Future<String> _tgCmd(String t) async {
+    final cmd = t.trim().toLowerCase();
+    if (cmd.startsWith('/pause')) {
+      player.pause();
+      return '⏸ Paused';
+    }
+    if (cmd.startsWith('/play')) {
+      player.play();
+      return '▶️ Playing';
+    }
+    if (cmd.startsWith('/next')) {
+      await player.seekToNext();
+      return '⏭ Next';
+    }
+    if (cmd.startsWith('/prev')) {
+      await player.seekToPrevious();
+      return '⏮ Previous';
+    }
+    if (cmd.startsWith('/vol')) {
+      final v = int.tryParse(cmd.split(' ').last);
+      if (v == null) return 'Use /vol 0-100';
+      userVol = (v / 100).clamp(0.0, 1.0).toDouble();
+      player.setVolume(userVol);
+      return '🔊 $v%';
+    }
+    if (cmd.startsWith('/fav')) {
+      if (idx < 0 || idx >= queue.length) return 'Nothing playing';
+      setState(() => fav.add(queue[idx]));
+      _save();
+      return '❤️ Added to favorites';
+    }
+    if (cmd.startsWith('/now')) {
+      if (idx < 0 || idx >= queue.length) return 'Nothing playing';
+      final f = queue[idx];
+      return '🎵 ${title(f)}${artistOf(f).isEmpty ? '' : ' — ${artistOf(f)}'}\n${fmt(pos)} / ${fmt(dur)}';
+    }
+    return 'Commands: /play /pause /next /prev /now /vol 50 /fav';
+  }
+
+  Widget _glassTile(Widget w) => glassN.value
+      ? Container(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.withValues(alpha: .13), Colors.white.withValues(alpha: .04)]),
+            border: Border.all(color: Colors.white.withValues(alpha: .2)),
+          ),
+          child: w,
+        )
+      : w;
+
   Widget _bg(Widget c) => glassN.value ? GlassBackdrop(child: c) : c;
 
   void _vol(double v) {
@@ -522,6 +629,27 @@ class _HomeState extends State<Home> {
       Lfm.nowPlaying(a, title(f));
     }
     if (autoLyN.value && lyricsFile(f) == null) fetchLyrics(f, dur: player.duration);
+    if (!f.startsWith('http')) playCount[f] = (playCount[f] ?? 0) + 1;
+    _dyn(f);
+    for (final r in loadRules()) {
+      final src = (r['field'] == 'title' ? title(f) : artistOf(f)).toLowerCase();
+      final t = '${r['text']}'.toLowerCase();
+      if (t.isNotEmpty && !src.contains(t)) continue;
+      final v = '${r['value'] ?? ''}';
+      switch (r['action']) {
+        case 'speed':
+          player.setSpeed(double.tryParse(v) ?? 1.0);
+        case 'volume':
+          userVol = ((double.tryParse(v) ?? 100) / 100).clamp(0.0, 1.0).toDouble();
+        case 'favorite':
+          setState(() => fav.add(f));
+          _save();
+        case 'toast':
+          _toast(v.isEmpty ? 'Rule fired ⚡' : v);
+        case 'skip':
+          player.seekToNext();
+      }
+    }
   }
 
   Future<void> _importFolder() async {
@@ -709,6 +837,34 @@ class _HomeState extends State<Home> {
             'backup': _backup,
             'restore': _restore,
             'totd': _totd,
+            'tg': () async {
+              if (kv['tgRemote'] == '1') TgRemote.start(_tgCmd);
+            },
+            'dupes': () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => DuplicatesPage(
+                  library: () => library,
+                  onRemove: (p0) async {
+                    setState(() {
+                      library.remove(p0);
+                      fav.remove(p0);
+                    });
+                    await _save();
+                  },
+                ),
+              ));
+            },
+            'covers': () async {
+              var n = 0;
+              for (final f in List.of(library)) {
+                if (coverOf(f) == null || artistOf(f).isEmpty) {
+                  if (await fetchOnlineMeta(f)) n++;
+                  await Future.delayed(const Duration(milliseconds: 1100));
+                }
+              }
+              await _save();
+              _toast('Updated $n tracks 🖼');
+            },
             'resetStats': () async {
               listenSec = 0;
               plays = 0;
@@ -734,6 +890,7 @@ class _HomeState extends State<Home> {
       d.close();
       meta[u] = {...?meta[u], 'cover': f.path};
       metaTick.value++;
+      _dyn(u);
       if (mounted) setState(() {});
     } catch (_) {}
   }
@@ -830,7 +987,7 @@ class _HomeState extends State<Home> {
         child: Column(children: [
           if (!mini) _header(),
           if (mini) Align(alignment: Alignment.topRight, child: IconButton(onPressed: _toggleMini, icon: const Icon(Icons.open_in_full_rounded))),
-          if (!mini) Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 1 ? _playlistsView() : _libraryView()))),
+          if (!mini) Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: tab == 1 ? _playlistsView() : tab == 3 ? _smartView() : _libraryView()))),
           _playerBar(),
         ]),
       )),
@@ -855,8 +1012,8 @@ class _HomeState extends State<Home> {
           ]),
           Text(rx ? 'TV / PC receiver · ${rxIp ?? '…'}' : tagline, style: const TextStyle(color: Colors.white54)),
           const SizedBox(height: 12),
-          Row(children: [
-            for (final (i, t) in ['Library', 'Playlists', 'Favorites'].indexed)
+          Wrap(children: [
+            for (final (i, t) in ['Library', 'Playlists', 'Favorites', 'Smart'].indexed)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -938,7 +1095,7 @@ class _HomeState extends State<Home> {
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 350),
         builder: (_, v, c) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: c)),
-        child: _tile(path, onTap, onRemove: onRemove),
+        child: _glassTile(_tile(path, onTap, onRemove: onRemove)),
       );
 
   Widget _tile(String path, VoidCallback onTap, {VoidCallback? onRemove}) {
@@ -958,6 +1115,7 @@ class _HomeState extends State<Home> {
           const PopupMenuItem(value: 'queue', child: Text('Add to queue')),
           const PopupMenuItem(value: 'lyrics', child: Text('Attach lyrics (.lrc)')),
           const PopupMenuItem(value: 'lrc', child: Text('Find lyrics online')),
+          const PopupMenuItem(value: 'meta', child: Text('Find cover & artist online')),
           const PopupMenuItem(value: 'tg', child: Text('Send to Telegram')),
           const PopupMenuItem(value: 'cast', child: Text('Devices')),
           if (onRemove != null) const PopupMenuItem(value: 'rm', child: Text('Remove')),
@@ -1000,10 +1158,7 @@ class _HomeState extends State<Home> {
   }
 
   Widget _playerBar() => glassN.value
-      ? ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24), child: _playerBar0()),
-        )
+      ? Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: Glass(radius: 30, child: _playerBar0()))
       : _playerBar0();
 
   Widget _playerBar0() {
@@ -1012,11 +1167,7 @@ class _HomeState extends State<Home> {
     final val = pos.inMilliseconds.clamp(0, max.toInt()).toDouble();
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      decoration: BoxDecoration(
-        color: glassN.value ? Colors.white.withValues(alpha: .08) : bar,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        border: glassN.value ? Border(top: BorderSide(color: Colors.white.withValues(alpha: .25))) : null,
-      ),
+      decoration: glassN.value ? null : BoxDecoration(color: bar, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextButton(
             onPressed: has ? _openNow : null,
