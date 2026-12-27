@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'common.dart';
+import 'debug.dart';
 import 'fx.dart';
 import 'lyrics.dart';
+import 'modes.dart';
 
 Widget shuffleBtn(AudioPlayer p) => StreamBuilder<bool>(
       stream: p.shuffleModeEnabledStream,
@@ -84,6 +86,26 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
 
   void _fx() => showModalBottomSheet<void>(context: context, backgroundColor: bar, showDragHandle: true, builder: (_) => const FxSheet());
 
+  void _more(String v) {
+    if (v == 'sleep') {
+      _sleep();
+    } else if (v == 'eq') {
+      _fx();
+    } else if (v == 'car') {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CarPage(player: widget.player)));
+    } else if (v.startsWith('speed')) {
+      widget.player.setSpeed(double.parse(v.substring(5)));
+    }
+  }
+
+  void _karaoke() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => KaraokePage(player: widget.player, queue: widget.queue)));
+
+  Widget _g(Widget c) => glassN.value ? GlassBackdrop(child: c) : c;
+
+  Widget _gp(Widget w) => glassN.value
+      ? Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Glass(radius: 28, padding: const EdgeInsets.symmetric(vertical: 8), child: w))
+      : w;
+
   Widget _card(String? path) {
     final pl = widget.player;
     final cv = path == null ? null : coverOf(path);
@@ -114,16 +136,19 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
             Row(children: [
               IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
               const Spacer(),
-              PopupMenuButton<double>(
-                    icon: const Icon(Icons.speed_rounded),
-                    tooltip: 'Speed',
-                    onSelected: widget.player.setSpeed,
-                    itemBuilder: (_) => [for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: v, child: Text('${v}x'))],
-                  ),
+              IconButton(icon: const Icon(Icons.lyrics_rounded), tooltip: 'Karaoke', onPressed: _karaoke),
                   IconButton(icon: const Icon(Icons.queue_music_rounded), onPressed: widget.onQueue),
-                  IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
-                  IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
                   IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert_rounded),
+                    onSelected: _more,
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'sleep', child: Text('Sleep timer')),
+                      const PopupMenuItem(value: 'eq', child: Text('Equalizer')),
+                      const PopupMenuItem(value: 'car', child: Text('Car mode')),
+                      for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: 'speed$v', child: Text('Speed ${v}x')),
+                    ],
+                  ),
             ]),
             const Spacer(),
             Center(
@@ -207,7 +232,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final pl = widget.player;
     return Scaffold(
-      body: ValueListenableBuilder<int>(
+      body: _g(ValueListenableBuilder<int>(
         valueListenable: metaTick,
         builder: (_, __, ___) => StreamBuilder<int?>(
         stream: pl.currentIndexStream,
@@ -217,7 +242,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
           final path = i >= 0 && i < q.length ? q[i] : null;
           if (playerN.value == 1) return _card(path);
           return Container(
-            decoration: BoxDecoration(
+            decoration: glassN.value ? null : BoxDecoration(
               gradient: RadialGradient(
                 center: const Alignment(0, -0.5),
                 radius: 1.2,
@@ -229,16 +254,19 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                 Row(children: [
                   IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32), onPressed: () => Navigator.pop(context)),
                   const Spacer(),
-                  PopupMenuButton<double>(
-                    icon: const Icon(Icons.speed_rounded),
-                    tooltip: 'Speed',
-                    onSelected: widget.player.setSpeed,
-                    itemBuilder: (_) => [for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: v, child: Text('${v}x'))],
-                  ),
+                  IconButton(icon: const Icon(Icons.lyrics_rounded), tooltip: 'Karaoke', onPressed: _karaoke),
                   IconButton(icon: const Icon(Icons.queue_music_rounded), onPressed: widget.onQueue),
-                  IconButton(icon: const Icon(Icons.bedtime_outlined), onPressed: _sleep),
-                  IconButton(icon: const Icon(Icons.equalizer_rounded), onPressed: _fx),
                   IconButton(icon: const Icon(Icons.cast_rounded), onPressed: path == null ? null : widget.onCast),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert_rounded),
+                    onSelected: _more,
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'sleep', child: Text('Sleep timer')),
+                      const PopupMenuItem(value: 'eq', child: Text('Equalizer')),
+                      const PopupMenuItem(value: 'car', child: Text('Car mode')),
+                      for (final v in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: 'speed$v', child: Text('Speed ${v}x')),
+                    ],
+                  ),
                 ]),
                 const Spacer(),
                 AnimatedBuilder(
@@ -288,6 +316,7 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                     Text(path == null || artistOf(path).isEmpty ? 'Unknown artist' : artistOf(path), style: const TextStyle(color: Colors.white54)),
                   ]),
                 ),
+                _gp(Column(mainAxisSize: MainAxisSize.min, children: [
                 LyricsLine(player: pl, path: path),
                 StreamBuilder<Duration>(
                   stream: pl.positionStream,
@@ -328,12 +357,13 @@ class _NowPlayingState extends State<NowPlaying> with TickerProviderStateMixin {
                     ]);
                   },
                 ),
+                ])),
                 const Spacer(),
               ]),
             ),
           );
         },
-      )),
+      ))),
     );
   }
 }
