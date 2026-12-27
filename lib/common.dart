@@ -32,6 +32,8 @@ double userVol = 1.0;
 Map<String, String> kv = {};
 List<String> watched = [];
 Map<String, int> artistPlays = {};
+Map<String, int> playCount = {};
+String get webPin => kv['webPin'] ?? '';
 final glassN = ValueNotifier<bool>(false);
 final fpsN = ValueNotifier<bool>(false);
 final slowN = ValueNotifier<double>(1);
@@ -40,6 +42,13 @@ final filterN = ValueNotifier<int>(0);
 final mirrorN = ValueNotifier<bool>(false);
 final devN = ValueNotifier<bool>(false);
 final rainbowN = ValueNotifier<bool>(false);
+final shakeN = ValueNotifier<int>(0);
+final discoN = ValueNotifier<bool>(false);
+final crtN = ValueNotifier<bool>(false);
+final drunkN = ValueNotifier<bool>(false);
+final flipN = ValueNotifier<bool>(false);
+final tapFxN = ValueNotifier<bool>(false);
+AudioPlayer? gPlayer;
 final autoLyN = ValueNotifier<bool>(true);
 final fadeN = ValueNotifier<int>(0);
 final logs = <String>[];
@@ -55,7 +64,7 @@ final playerN = ValueNotifier<int>(0); // 0 = Vinyl, 1 = Card
 
 Color get accent => accentN.value;
 Color get bg => bgs[bgN.value].$2;
-Color get bar => bgs[bgN.value].$3;
+Color get bar => glassN.value ? Color.alphaBlend(Colors.white.withValues(alpha: .10), bgs[bgN.value].$2).withValues(alpha: .78) : bgs[bgN.value].$3;
 
 const bgs = [
   ('Dark', Color(0xFF0B0B0F), Color(0xFF15151B)),
@@ -85,6 +94,7 @@ Future<void> loadLook() async {
   devN.value = sp.getBool('dev') ?? false;
   autoLyN.value = sp.getBool('autoLy') ?? true;
   fadeN.value = sp.getInt('fade') ?? 0;
+  playCount = Map<String, int>.from(jsonDecode(sp.getString('pc') ?? '{}'));
   eqN.value = sp.getBool('eq') ?? true;
   spinN.value = sp.getBool('spin') ?? true;
 }
@@ -108,6 +118,7 @@ Future<void> saveLook() async {
   await sp.setBool('dev', devN.value);
   await sp.setBool('autoLy', autoLyN.value);
   await sp.setInt('fade', fadeN.value);
+  await sp.setString('pc', jsonEncode(playCount));
   await sp.setBool('eq', eqN.value);
   await sp.setBool('spin', spinN.value);
 }
