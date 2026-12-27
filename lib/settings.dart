@@ -1,11 +1,16 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'common.dart';
 import 'debug.dart';
 import 'discord.dart';
 import 'lastfm.dart';
+import 'modes.dart';
+import 'rules.dart';
+import 'wrapped.dart';
 import 'fx.dart';
 import 'soundcloud.dart';
 import 'update.dart';
@@ -283,6 +288,59 @@ class _SettingsPageState extends State<SettingsPage> {
           _kv('tgToken', 'Bot token', obscure: true),
           _kv('tgChat', 'Chat ID'),
           const Text('Track menu → Send to Telegram sends saved files through your bot.', style: TextStyle(color: Colors.white38, fontSize: 12)),
+          _h('REMOTE & PARTY'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Web remote & party mode'),
+            subtitle: const Text('Control music or add tracks from any browser on your Wi-Fi', style: TextStyle(fontSize: 12)),
+            value: webPin.isNotEmpty,
+            onChanged: (v) async {
+              if (v && !widget.isRx()) await widget.onRx();
+              if (v) {
+                kv['webPin'] = '${1000 + Random().nextInt(9000)}';
+              } else {
+                kv.remove('webPin');
+              }
+              await saveLook();
+              if (mounted) setState(() {});
+            },
+          ),
+          if (webPin.isNotEmpty && widget.rxIp() != null) ...[
+            Center(child: Container(padding: const EdgeInsets.all(8), color: Colors.white, child: QrImageView(data: 'http://${widget.rxIp()}:45455/?pin=$webPin', size: 170))),
+            const SizedBox(height: 6),
+            SelectableText('http://${widget.rxIp()}:45455/?pin=$webPin', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          ],
+          _h('TELEGRAM REMOTE'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Control the player from your bot'),
+            subtitle: const Text('/play /pause /next /prev /now /vol 50 /fav, only from your chat ID', style: TextStyle(fontSize: 12)),
+            value: kv['tgRemote'] == '1',
+            onChanged: (v) async {
+              kv['tgRemote'] = v ? '1' : '0';
+              await saveLook();
+              await widget.actions['tg']!();
+              if (mounted) setState(() {});
+            },
+          ),
+          _h('EXTRAS'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Accent colour from album cover'),
+            value: kv['dynAccent'] == '1',
+            onChanged: (v) async {
+              kv['dynAccent'] = v ? '1' : '0';
+              await saveLook();
+              if (mounted) setState(() {});
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bolt_rounded),
+            title: const Text('Automations'),
+            subtitle: const Text('When a track starts, do something'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RulesPage())),
+          ),
           _h('LIBRARY'),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -299,6 +357,8 @@ class _SettingsPageState extends State<SettingsPage> {
           _act(Icons.backup_rounded, 'Back up settings & library', 'backup'),
           _act(Icons.restore_rounded, 'Restore from backup', 'restore'),
           _act(Icons.casino_rounded, 'Track of the day 🎲', 'totd'),
+          _act(Icons.copy_all_rounded, 'Find duplicates', 'dupes'),
+          _act(Icons.image_search_rounded, 'Fill missing covers & artists online', 'covers', sub: 'MusicBrainz, about 1 track per second'),
           _h('ABOUT'),
           GestureDetector(
             onTap: () {
@@ -325,6 +385,21 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 8),
           _achievements(),
           const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.auto_awesome_rounded),
+            title: const Text('Your Wrapped'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WrappedPage(sec: widget.sec(), plays: widget.plays(), lib: widget.lib()))),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.directions_car_filled_rounded),
+            title: const Text('Car mode'),
+            onTap: () {
+              final p = gPlayer;
+              if (p != null) Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CarPage(player: p)));
+            },
+          ),
           const SizedBox(height: 4),
           Text('Listened ${fmt(Duration(seconds: widget.sec()))} · ${widget.plays()} tracks · ${verdict(widget.sec())}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
           TextButton.icon(
