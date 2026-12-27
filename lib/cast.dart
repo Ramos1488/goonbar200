@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'common.dart';
+import 'web_remote.dart';
+
 const _discoveryPort = 45454, _ctlPort = 45455, _filePort = 45456;
 typedef CastHandler = Future<Map<String, dynamic>> Function(Map<String, dynamic> cmd);
 
@@ -27,6 +30,25 @@ class Cast {
     final srv = await HttpServer.bind(InternetAddress.anyIPv4, _ctlPort);
     _ctl = srv;
     srv.listen((r) async {
+      if (r.method == 'GET') {
+        try {
+          final pin = r.uri.queryParameters['pin'] ?? '';
+          if (webPin.isEmpty || pin != webPin) {
+            r.response.statusCode = 403;
+            r.response.write('Forbidden');
+          } else if (r.uri.path == '/state' || r.uri.path == '/library') {
+            r.response.headers.contentType = ContentType.json;
+            r.response.write(jsonEncode(await onCmd({'cmd': r.uri.path.substring(1)})));
+          } else {
+            r.response.headers.contentType = ContentType.html;
+            r.response.write(remoteHtml(pin));
+          }
+        } catch (_) {
+          r.response.statusCode = 500;
+        }
+        await r.response.close();
+        return;
+      }
       try {
         final res = await onCmd(jsonDecode(await utf8.decodeStream(r)) as Map<String, dynamic>);
         r.response.headers.contentType = ContentType.json;
